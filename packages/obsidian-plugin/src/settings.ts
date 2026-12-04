@@ -205,6 +205,22 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("다른 볼트에도 같은 꼴로 받기")
+      .setDesc(
+        "주석(%%…%%) · 접은 콜아웃 · 표 정렬처럼 Notion 에 담기지 않는 표기를 동기화 루트 아래 「_im-nobsidian」 DB 에 둡니다. " +
+          "다른 기기 · 볼트가 노트를 처음 받을 때 그 표기가 함께 옵니다. 그런 표기가 있는 노트만 적어, 올릴 때 요청이 하나 늘어납니다. " +
+          "DB 모드에서는 쓰지 않습니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.metaStore ?? DEFAULT_CONFIG.sync.metaStore)
+          .onChange(async (value) => {
+            settings.metaStore = value;
+            await this.changeConnection();
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("동기화가 쓴 페이지의 알림")
       .setDesc(
         "보내지 않으면 동기화가 고친 페이지 · @멘션 · 사람 속성으로 Notion 이 사람들에게 알림을 보내지 않습니다 — 볼트를 " +

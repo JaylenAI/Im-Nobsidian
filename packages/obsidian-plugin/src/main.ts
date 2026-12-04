@@ -98,6 +98,8 @@ export interface ImNobsidianSettings {
   syncFiles?: boolean;
   /** DB 정의 파일(사이드카)이 있는 새 폴더를 Notion DB 로 만든다(`sync.createDatabases`, ADR-036). 없으면 만든다. */
   createDatabases?: boolean;
+  /** 로컬에만 있는 표기를 Notion 의 메타 DB 에 두어 다른 볼트도 같은 꼴로 받는다(`sync.metaStore`, ADR-061). 없으면 쓴다. */
+  metaStore?: boolean;
   /** 동기화가 쓴 페이지가 사람에게 알림을 보내나(`sync.notifications`). 없으면 보내지 않는다(silent). */
   notifications?: Config["sync"]["notifications"];
   /** 워크스페이스 요금제 — 60초 창마다 보낼 요청 수(`advanced.notionPlan`). 없으면 standard(Free · Plus). */

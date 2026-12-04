@@ -152,6 +152,7 @@ export class ConnectionEngine {
           settings.renameOnTitleChange ?? DEFAULT_CONFIG.sync.renameOnTitleChange,
         syncFiles: settings.syncFiles ?? DEFAULT_CONFIG.sync.syncFiles,
         createDatabases: settings.createDatabases ?? DEFAULT_CONFIG.sync.createDatabases,
+        metaStore: settings.metaStore ?? DEFAULT_CONFIG.sync.metaStore,
         notifications: settings.notifications ?? DEFAULT_CONFIG.sync.notifications,
       },
       paths: {
