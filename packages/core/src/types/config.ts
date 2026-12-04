@@ -18,6 +18,10 @@ export const NOTION_TOKEN_PREFIX = "ntn_";
 /** DB 의 제목 속성 이름 기본값 — Notion 이 새 DB 에 붙이는 이름. */
 export const DEFAULT_TITLE_PROPERTY = "Name";
 
+/** 행을 다른 DB 로 옮길 때 대상 DB 에 없는 속성 — Notion `pages.move` 의 `missing_properties`(SDK 5.34). */
+export const ROW_MOVE_COLUMNS = ["add", "omit"] as const;
+export type RowMoveColumns = (typeof ROW_MOVE_COLUMNS)[number];
+
 const DatabaseSyncSchema = z.object({
   databaseId: z.string(),
   localFolder: z.string(),
@@ -51,6 +55,11 @@ const DEFAULTS = {
     notifications: "silent" as NotificationMode,
     /** 메타 DB(ADR-061) — 로컬에만 있는 표기를 Notion 에 두어 다른 볼트도 같은 꼴로 받는다. */
     metaStore: true,
+    /**
+     * 행을 다른 DB 로 옮길 때 대상 DB 에 없는 속성(Notion `missing_properties`, Q6). add — 대상 DB 에 열을 더해 값을
+     * 지킨다(Notion 기본). omit — 열을 더하지 않는다(값은 Notion 이 숨겨 두고 원래 DB 로 되돌리면 다시 보인다).
+     */
+    rowMoveColumns: "add" as RowMoveColumns,
   },
   paths: {
     include: ["**/*"],
@@ -191,6 +200,7 @@ export const ConfigSchema = z.object({
     // 않는다 — 볼트를 새 워크스페이스로 올리면 사람 속성이 있는 행마다 그 사람에게 알림이 갔다.
     notifications: z.enum(NOTIFICATION_MODES).default(D.sync.notifications),
     metaStore: z.boolean().default(D.sync.metaStore),
+    rowMoveColumns: z.enum(ROW_MOVE_COLUMNS).default(D.sync.rowMoveColumns),
   }),
   paths: z.object({
     include: z.array(z.string()).default(() => [...D.paths.include]),

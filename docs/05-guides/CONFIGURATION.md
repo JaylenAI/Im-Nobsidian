@@ -24,6 +24,7 @@
     "syncFiles": true, // 볼트 첨부를 폴더 페이지에 올리기
     "createDatabases": true, // DB 정의 파일이 있는 폴더를 Notion DB 로 만들기
     "metaStore": true, // 로컬에만 있는 표기를 메타 DB 에 두어 다른 볼트도 같은 꼴로 받기
+    "rowMoveColumns": "add", // "add" | "omit" — 행을 다른 DB 로 옮길 때 대상 DB 에 열 더하기
     "notifications": "silent", // "silent" | "default"
   },
   "paths": {
@@ -184,6 +185,15 @@ DB 모드 볼트 맨 위의 파일(Notion 의 DB 는 본문이 없어 실을 자
 - 그 DB 를 Notion 에서 지우면 표기만 잃습니다 — 다음 push 가 새로 만듭니다. 페이지 모드에서만 씁니다
 
 `false` 면 만들지도 읽지도 않습니다.
+
+### rowMoveColumns
+
+행 노트를 다른 DB 폴더로 옮기면 push 가 Notion 에서도 그 행을 대상 DB 로 옮깁니다(ADR-047). 옮긴 행의 속성 가운데 대상 DB 에 없는 것은:
+
+- `"add"`(기본값) — 대상 DB 에 열로 더합니다(Notion 기본). `push --dry-run` 이 더해질 열을 알립니다
+- `"omit"` — 열을 더하지 않습니다. 그 값은 Notion 이 숨겨 두고, 원래 DB 로 되돌리면 다시 보입니다(ADR-064)
+
+플러그인 설정 「행을 옮길 때 대상 DB 에 열 더하기」.
 
 ### notifications
 

@@ -153,6 +153,7 @@ export class ConnectionEngine {
         syncFiles: settings.syncFiles ?? DEFAULT_CONFIG.sync.syncFiles,
         createDatabases: settings.createDatabases ?? DEFAULT_CONFIG.sync.createDatabases,
         metaStore: settings.metaStore ?? DEFAULT_CONFIG.sync.metaStore,
+        rowMoveColumns: settings.rowMoveColumns ?? DEFAULT_CONFIG.sync.rowMoveColumns,
         notifications: settings.notifications ?? DEFAULT_CONFIG.sync.notifications,
       },
       paths: {
