@@ -3,6 +3,7 @@ import type { ConversionContext } from "../types/convert.js";
 import { obsidianToNotionEnhanced } from "./enhanced-md-converter.js";
 import { MATH_FENCE_RE, codeLineMask } from "../utils/md-regions.js";
 import { restoreChildTags, type ChildTag } from "./child-tags.js";
+import { nfmV1ToV2, nfmV2ToV1 } from "./nfm-v2.js";
 
 /**
  * push 가 Notion 에 보낼 꼴 — 경로 · 본문 · 속성 · 미룬 코드 · 올릴 파일을 한 글로. 두 노트의 꼴이 같으면
@@ -34,7 +35,9 @@ export function sentForm(
     path === "markdown-api"
       ? canonicalBody(
           sameInNotion(
-            restoreChildTags(obsidianToNotionEnhanced(result.content), children).markdown,
+            storedForm(
+              restoreChildTags(obsidianToNotionEnhanced(result.content), children).markdown,
+            ),
           ),
         )
       : result.content;
@@ -69,6 +72,30 @@ const DOMAIN_AUTOLINK_RE = /\[([^\][()\s]+\.[^\][()\s]+)\]\(https?:\/\/\1\)/g;
  *   받을 때는 볼트 밖 페이지면 `[[notion:<id>|라벨]]` 이었다가 쓴 뒤 그 링크가 된다.
  * - Notion 은 글 속 도메인 꼴 글자(`x.md` · `a.com`)에 같은 주소의 링크를 건다 — 그 링크를 보내도 같다.
  */
+/** 번역에 쓰는 페이지 id — 북마크 자리 표시의 해시에만 쓰여, 견주는 두 글이 같은 값을 쓰면 된다. */
+const STORED_FORM_PAGE = "00000000000000000000000000000000";
+
+/**
+ * Notion 이 저장하는 꼴 — 마크다운 v2 로 보내고 받은 글(ADR-059). v1 에서 글자인 HTML(`<details>`)은 v2 로 보낼 때
+ * escape 되고 `\<details\>` 로 돌아온다 — 로컬의 `<details>` 와 받은 `\<details\>` 는 Notion 에서 같은 글이다.
+ * 예전에는 둘을 다른 꼴로 봐 같은 볼트에서도 `<details>` 를 되살리지 못했다(2026-12-04 실측). 번역하지 못하면 그대로.
+ */
+function storedForm(nfm: string): string {
+  let stored: string;
+  try {
+    stored = nfmV2ToV1(nfmV1ToV2(nfm), STORED_FORM_PAGE).nfm;
+  } catch {
+    return nfm;
+  }
+  // 동기화 블록 참조의 글은 원본의 글이다 — 보내는 글에 싣지 않아 번역이 지우지만, 바뀌었으면 받은 글을 쓴다.
+  const referenced = nfm.match(SYNCED_REF_BLOCK_RE);
+  return referenced ? `${stored}\n${referenced.join("\n")}` : stored;
+}
+
+/** 동기화 블록 참조 블록 하나 — 여는 줄부터 닫는 줄까지. */
+const SYNCED_REF_BLOCK_RE =
+  /^[\t ]*<synced_block_reference\b[^\n]*>\n[\s\S]*?^[\t ]*<\/synced_block_reference>/gm;
+
 function sameInNotion(nfm: string): string {
   return nfm
     .replace(SYNCED_REF_URL_RE, "$1$2")
