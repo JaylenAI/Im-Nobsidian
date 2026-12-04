@@ -29,6 +29,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **페이지 제목을 속성 블록에 적지 않기** — Notion 에서 제목을 바꾼 노트를 고쳐 올리면 `title` 이 본문 첫머리 속성 블록에 들어가, 그 뒤
+  Notion 에서 바꾼 제목을 pull 이 받지 못하고(블록의 옛 제목) 다음 push 가 Notion 제목을 되돌렸다. 이제 제목은 페이지 제목으로만 오가고,
+  예전 블록의 `title` 은 받지 않는다(실 Notion 확인 · 다음 push 가 블록을 걷는다)
+
 - **콜아웃 · 토글 바로 뒤의 인용** — Notion 에서 콜아웃 다음 블록이 인용이면 콜아웃 본문으로 받던 것. 그 노트를 올리면 Notion 에서도 인용이
   콜아웃에 들어갔다. 이제 빈 줄로 띄운 따로 된 인용으로 받는다(무작위 왕복 시험이 찾음 · ADR-065)
 

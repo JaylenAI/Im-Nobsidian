@@ -341,11 +341,12 @@ describe("PropertiesTableInjector", () => {
     expect(result.content).toContain("```yaml");
     expect(result.content).toContain("# im-nobsidian:properties");
     expect(result.content).toContain("status: active");
-    expect(result.content).toContain("title: Test");
+    // 제목은 페이지 제목으로 간다 — 블록에 적으면 Notion 에서 바꾼 제목을 블록의 옛 제목이 덮는다.
+    expect(result.content).not.toContain("title:");
     expect(result.content).toContain("# Hello World");
   });
 
-  it("title만 있어도 코드블록 생성 (라운드트립 보존)", () => {
+  it("title만 있으면 코드블록이 없다 — 제목은 페이지 제목으로 오간다", () => {
     const processor = new PropertiesTableInjector();
     const result = processor.process({
       content: "# Hello",
@@ -353,8 +354,7 @@ describe("PropertiesTableInjector", () => {
       context: pushContext,
     });
 
-    expect(result.content).toContain("```yaml");
-    expect(result.content).toContain("title: Test");
+    expect(result.content).toBe("# Hello");
   });
 
   it("Pull 방향에서는 동작하지 않음", () => {

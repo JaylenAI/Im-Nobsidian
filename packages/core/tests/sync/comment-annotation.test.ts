@@ -73,7 +73,8 @@ describe("주석 속 서식 · 속성 값 속 `==` (S-31)", () => {
 
     expect(page.title).toBe("a ==b== c");
     expect(page.body).not.toMatch(LEAK_RE);
-    expect(page.body).toContain("title: a ==b== c");
+    // 제목은 페이지 제목으로만 — 본문 속성 블록에 없다.
+    expect(page.body).not.toContain("title:");
     expect(page.body).toContain('<span color="yellow_bg">진짜 강조</span>');
 
     notion.edit(page.id, (edited) => {

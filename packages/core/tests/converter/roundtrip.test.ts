@@ -382,7 +382,8 @@ describe("Roundtrip 테스트", () => {
     const pushResult = pipeline.convertToNotion(input, pushContext);
 
     expect(pushResult.properties).toEqual({ title: "Minimal" });
-    expect(pushResult.content).toContain("title: Minimal");
+    // 제목은 페이지 제목으로 간다 — 본문 속성 블록에는 없다. pull 은 페이지 제목을 속성으로 받는다.
+    expect(pushResult.content).not.toContain("title: Minimal");
     expect(pushResult.content).toContain("Just one line.");
 
     const pullResult = pipeline.convertToMarkdown(pushResult.content, pullContext, {
