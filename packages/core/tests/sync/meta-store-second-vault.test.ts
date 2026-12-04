@@ -195,6 +195,58 @@ describe("두 번째 볼트의 로컬 표기(ADR-061)", () => {
     expect(c.vault.read("Rich.md")).toContain("%%B 의 메모%%");
   });
 
+  it("하위 페이지를 둔 노트 — 새 볼트도 링크 줄 없이, 폴더 노트 · 폴더 옆 노트를 같은 자리에 받는다(P29)", async () => {
+    const a = vaultOf("a");
+    a.vault.write("X/X.md", "폴더 노트 글\n");
+    a.vault.write("X/Y.md", "하위\n");
+    a.vault.write("N.md", "노트 글\n");
+    a.vault.write("N/M.md", "노트의 하위\n");
+    a.vault.write("N/M/K.md", "손자\n");
+    expect((await a.orchestrator.push()).failed).toEqual([]);
+
+    const b = vaultOf("b");
+    expect((await b.orchestrator.pull()).failed).toEqual([]);
+    const notes = (vault: MemoryVault) =>
+      Object.fromEntries(
+        [...vault.files.entries()]
+          .filter(([path]) => path.endsWith(".md"))
+          .map(([path, file]) => [path, file.content])
+          .sort(),
+      );
+    expect(notes(b.vault)).toEqual(notes(a.vault));
+    for (const v of [a, b]) {
+      const again = await v.orchestrator.sync();
+      expect(again.push).toMatchObject({ created: 0, updated: 0 });
+      expect(again.pull).toMatchObject({ created: 0, updated: 0 });
+    }
+  });
+
+  it("Notion 에서 만들거나 옮겨 온 하위 페이지 — 볼트 A 와 새 볼트가 같게 받는다(P29)", async () => {
+    const a = vaultOf("a");
+    a.vault.write("N.md", "노트 글\n");
+    a.vault.write("M.md", "엠\n");
+    a.vault.write("F/F.md", "폴더 노트\n");
+    a.vault.write("F/G.md", "지\n");
+    a.vault.write("K.md", "케이\n");
+    expect((await a.orchestrator.push()).failed).toEqual([]);
+    const id = (path: string) => a.db.getByPath(path)!.notionPageId!;
+    // Notion 에서 옮긴다 — 수정 시각은 그대로(ADR-039 실측).
+    notion.pages.get(id("M.md"))!.parent = id("N.md");
+    notion.pages.get(id("K.md"))!.parent = id("F/F.md");
+    expect((await a.orchestrator.pull({ force: true })).failed).toEqual([]);
+
+    const b = vaultOf("b");
+    expect((await b.orchestrator.pull()).failed).toEqual([]);
+    const notes = (vault: MemoryVault) =>
+      Object.fromEntries(
+        [...vault.files.entries()]
+          .filter(([path]) => path.endsWith(".md"))
+          .map(([path, file]) => [path, file.content])
+          .sort(),
+      );
+    expect(notes(b.vault)).toEqual(notes(a.vault));
+  });
+
   it("끄면 메타 DB 를 만들지도 읽지도 않는다", async () => {
     const db = StateDB.open(join(tempDir, "off.db"));
     opened.push(db);

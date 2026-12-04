@@ -59,6 +59,7 @@ export function freshPullForm(
   pipeline: ConversionPipeline,
   note: string,
   context: Pick<ConversionContext, "filePath" | "parentMode">,
+  children: readonly ChildTag[] = [],
 ): string | null {
   const path = pipeline.selectPath(note);
   if (path !== "markdown-api") return null;
@@ -68,7 +69,10 @@ export function freshPullForm(
     filePath: context.filePath,
     parentMode: context.parentMode,
   });
-  const stored = storedForm(obsidianToNotionEnhanced(sent.content));
+  // 하위 페이지 — push 가 가리키는 줄이 없는 자식을 본문 끝에 두듯 Notion 본문에도 있다. 받는 볼트는 그것을 링크 줄로 받는다(P29).
+  const stored = storedForm(
+    restoreChildTags(obsidianToNotionEnhanced(sent.content), children).markdown,
+  );
   return pipeline.convertToMarkdown(
     notionEnhancedToObsidian(stored),
     { direction: "pull", path, filePath: context.filePath, parentMode: context.parentMode },
