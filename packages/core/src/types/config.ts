@@ -5,7 +5,12 @@ import { DEFAULT_DOWNLOAD_TIMEOUT_MS } from "../utils/download-fetch.js";
 import { DEFAULT_ITEM_TIMEOUT_MS } from "../utils/deadline.js";
 import { NOTIFICATION_MODES, type NotificationMode } from "../notion/sdk-client.js";
 import { CONFLICT_STRATEGIES } from "./sync.js";
-import { NOTION_PLANS, type NotionPlan } from "../constants/notion-api.js";
+import {
+  MARKDOWN_VERSIONS,
+  NOTION_PLANS,
+  type MarkdownVersion,
+  type NotionPlan,
+} from "../constants/notion-api.js";
 
 /** Notion 내부 통합 토큰의 머리 — 설정 검증과 CLI 의 입력 검사가 함께 읽는다. */
 export const NOTION_TOKEN_PREFIX = "ntn_";
@@ -53,6 +58,7 @@ const DEFAULTS = {
   },
   conversion: {
     preferMarkdownApi: true,
+    markdownVersion: "v1" as MarkdownVersion,
     imageDownload: "immediate" as const,
   },
   advanced: {
@@ -192,6 +198,8 @@ export const ConfigSchema = z.object({
   }),
   conversion: z.object({
     preferMarkdownApi: z.boolean().default(D.conversion.preferMarkdownApi),
+    // Markdown API 의 판(ADR-059). v1 은 퇴역 중이다 — v2 는 API 경계에서 v1 으로 옮겨 같은 변환을 탄다.
+    markdownVersion: z.enum(MARKDOWN_VERSIONS).default(D.conversion.markdownVersion),
     imageDownload: z.enum(["immediate", "lazy", "skip"]).default(D.conversion.imageDownload),
     // 행 속성의 날짜시각을 적고 보낼 시간대(IANA 이름, 예: "Asia/Seoul"). 없으면 이 컴퓨터의 시간대.
     // Obsidian 날짜시각 속성에는 시간대가 없다 — pull 은 이 시간대의 시각으로 적고 push 는 이 시간대의

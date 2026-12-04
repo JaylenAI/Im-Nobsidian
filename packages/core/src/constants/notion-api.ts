@@ -14,6 +14,13 @@ export const NOTION_API_VERSION = "2025-09-03";
  * 창 안에서는 몰아 보내도 된다: 2026-12-04 실측(Free/Plus 워크스페이스)으로 간격 없이 180번은 13초에 모두 200,
  * 181번째부터 429 · Retry-After 는 창이 끝날 때까지(약 45초)였다.
  */
+/**
+ * Markdown API 의 판 — 받을 때 `markdown_version`, 보낼 때 본문의 같은 이름. v1(enhanced)은 퇴역 중이고
+ * Notion-Version 2026-12-01 은 v1 을 거절한다. 변환기는 v1 을 읽고 쓰며 v2 는 API 경계에서 옮긴다(ADR-059).
+ */
+export const MARKDOWN_VERSIONS = ["v1", "v2"] as const;
+export type MarkdownVersion = (typeof MARKDOWN_VERSIONS)[number];
+
 export const NOTION_PLANS = ["standard", "business"] as const;
 export type NotionPlan = (typeof NOTION_PLANS)[number];
 
