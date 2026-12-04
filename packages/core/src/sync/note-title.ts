@@ -77,6 +77,10 @@ export function titleUnchangedSince(base: Frontmatter, path: string, remoteTitle
  * @param base 지난 동기화 시점의 frontmatter. 모르면 null — Notion 제목과 다르게 적힌 `title` 을
  *   고친 것으로 본다.
  * @param remoteTitle Notion 페이지의 지금 제목.
+ * @param namesFollowTitles 파일 이름이 늘 제목을 따르는 볼트(`sync.renameOnTitleChange`). 그런 볼트에서 `title` 을 따로
+ *   적지 않은 노트는 파일 이름이 곧 제목이다 — Notion 제목이 옛 이름과 다르면 그 사이 다른 볼트 · Notion 이 이름을 바꾼
+ *   것이고, 이 볼트의 pull 은 받지 않고 이 push 에 맡겼다. 새 이름을 올린다 — 예전에는 Notion 제목을 두어 두 볼트의
+ *   파일 이름이 말없이 갈렸다(P29 상태기계 시험).
  */
 export function titleAfterMove(
   base: Frontmatter | null,
@@ -84,6 +88,7 @@ export function titleAfterMove(
   from: string,
   to: string,
   remoteTitle: string,
+  namesFollowTitles = false,
 ): string | null {
   const written = explicitTitle(current);
   const fromName = wikilinkTitleFromPath(from);
@@ -94,6 +99,7 @@ export function titleAfterMove(
   let after: string | null;
   if (titleEdited) after = written ?? toName;
   else if (fromName === toName) after = null;
+  else if (namesFollowTitles && written === null) after = toName;
   else after = isFileNameOf(remoteTitle, fromName) ? toName : null;
 
   return after === null || after === remoteTitle ? null : after;

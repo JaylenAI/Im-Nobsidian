@@ -757,7 +757,15 @@ export class PagePusher {
     await this.relocatePage(record, {
       parentId: rowDatabaseId ? null : this.placement.moveParentOf(path),
       title: titleMayChange(base, current, from, path)
-        ? (remoteTitle) => titleAfterMove(base, current, from, path, remoteTitle)
+        ? (remoteTitle) =>
+            titleAfterMove(
+              base,
+              current,
+              from,
+              path,
+              remoteTitle,
+              this.config.sync.renameOnTitleChange,
+            )
         : null,
       opId: op?.id ?? null,
     });
@@ -1063,6 +1071,7 @@ export class PagePusher {
         move.from,
         path,
         this.notionClient.extractTitle(moved),
+        this.config.sync.renameOnTitleChange,
       );
       if (title !== null) {
         await this.notionClient.updatePageProperties(
@@ -1123,7 +1132,15 @@ export class PagePusher {
           title:
             wikilinkTitleFromPath(from) === wikilinkTitleFromPath(to)
               ? null
-              : (remoteTitle) => titleAfterMove(null, {}, from, to, remoteTitle),
+              : (remoteTitle) =>
+                  titleAfterMove(
+                    null,
+                    {},
+                    from,
+                    to,
+                    remoteTitle,
+                    this.config.sync.renameOnTitleChange,
+                  ),
           opId: this.stateDb.getIncompleteOpByState(record.id, "move")?.id ?? null,
         });
         moved++;
