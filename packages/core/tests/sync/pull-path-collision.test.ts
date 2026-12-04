@@ -84,6 +84,7 @@ describe("pull 경로 충돌 — 동명 페이지 (덮어쓰기·churn 회귀 �
     // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
     vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
     vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
+    vi.spyOn(client, "findChildDatabase").mockResolvedValue(null);
     vi.spyOn(client, "getChildPagesRecursive").mockResolvedValue(order.map((id) => PAGES.get(id)!));
     vi.spyOn(client, "getPage").mockImplementation(async (id: string) => {
       const found = PAGES.get(id);
@@ -206,6 +207,8 @@ describe("pull 경로 충돌 — 동명 페이지 (덮어쓰기·churn 회귀 �
     );
     // 스키마를 고친 DB 도 search 로 찾는다(ADR-027) — 오프라인 시험이 실제 search 로 나가지 않게.
     vi.spyOn(client, "searchRecentDataSources").mockResolvedValue([]);
+    // 메타 DB 를 찾는 검색(ADR-061)도 막는다.
+    vi.spyOn(client, "findChildDatabase").mockResolvedValue(null);
 
     await new SyncOrchestrator(config, db, client, new NodeVaultFS(tmpDir!)).pull();
 

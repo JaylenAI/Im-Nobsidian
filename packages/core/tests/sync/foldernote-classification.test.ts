@@ -83,6 +83,8 @@ describe("폴더노트 분류 — 컨테이너 중첩 자식 (본문분리 회�
     // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
     vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
     vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
+    // 메타 DB 를 찾는 검색(ADR-061).
+    vi.spyOn(client, "findChildDatabase").mockResolvedValue(null);
 
     // 네트워크 메서드만 stub — extractTitle/extractParentId 등 순수 로직은 실제 사용.
     // 발견은 root 서브트리 순회 → 순회 결과의 각 페이지 부모를 해소하며 _childParentIds 구성
@@ -158,6 +160,7 @@ describe("폴더노트 분류 — 컨테이너 중첩 자식 (본문분리 회�
     // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
     vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
     vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
+    vi.spyOn(client, "findChildDatabase").mockResolvedValue(null);
     const plain = page(LEAF, "Plain", {
       type: "page_id",
       page_id: ROOT,
