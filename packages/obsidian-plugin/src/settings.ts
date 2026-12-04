@@ -378,8 +378,8 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Notion 마크다운 v2")
       .setDesc(
-        "Markdown API 의 새 형식(v2)으로 주고받습니다. Notion 은 옛 형식(v1)을 곧 받지 않습니다 — 노트는 어느 쪽이든 " +
-          "같게 받고 보냅니다. 북마크를 읽는 요청이 줄어듭니다.",
+        "Markdown API 의 새 형식(v2)으로 주고받습니다(기본). Notion 은 옛 형식(v1)을 곧 받지 않습니다 — 노트는 어느 쪽이든 " +
+          "같게 받고 보냅니다. 끄면 옛 형식을 받는 옛 API 판으로 말합니다.",
       )
       .addToggle((toggle) =>
         toggle

@@ -6,14 +6,6 @@
  * (2026-12-04 감사 F2). 2026-12-01 판은 마크다운 v1 을 400 으로 거부한다(실측).
  */
 
-/** 요청 헤더 `Notion-Version`. 바꾸려면 시험 묶음 전체와 실 Notion 회귀를 다시 돌린다. */
-export const NOTION_API_VERSION = "2025-09-03";
-
-/**
- * 요청 한도 — 워크스페이스 요금제마다 60초 창에 보낼 수 있는 요청 수(https://developers.notion.com/reference/request-limits).
- * 창 안에서는 몰아 보내도 된다: 2026-12-04 실측(Free/Plus 워크스페이스)으로 간격 없이 180번은 13초에 모두 200,
- * 181번째부터 429 · Retry-After 는 창이 끝날 때까지(약 45초)였다.
- */
 /**
  * Markdown API 의 판 — 받을 때 `markdown_version`, 보낼 때 본문의 같은 이름. v1(enhanced)은 퇴역 중이고
  * Notion-Version 2026-12-01 은 v1 을 거절한다. 변환기는 v1 을 읽고 쓰며 v2 는 API 경계에서 옮긴다(ADR-059).
@@ -21,6 +13,24 @@ export const NOTION_API_VERSION = "2025-09-03";
 export const MARKDOWN_VERSIONS = ["v1", "v2"] as const;
 export type MarkdownVersion = (typeof MARKDOWN_VERSIONS)[number];
 
+/**
+ * 요청 헤더 `Notion-Version` — Markdown 판마다 하나. v2 는 지금 판(2026-12-01), v1 은 v1 을 받는 마지막 판이다(ADR-060).
+ * v1 은 v2 가 맞지 않는 볼트를 위한 되돌림 자리다 — Notion 이 v1 을 모든 판에서 퇴역시키면 함께 없어진다.
+ * 바꾸려면 시험 묶음 전체와 실 Notion 회귀를 다시 돌린다.
+ */
+export const NOTION_API_VERSIONS: Readonly<Record<MarkdownVersion, string>> = {
+  v2: "2026-12-01",
+  v1: "2025-09-03",
+};
+
+/** 기본 판(`conversion.markdownVersion` 의 기본)의 `Notion-Version`. */
+export const NOTION_API_VERSION = NOTION_API_VERSIONS.v2;
+
+/**
+ * 요청 한도 — 워크스페이스 요금제마다 60초 창에 보낼 수 있는 요청 수(https://developers.notion.com/reference/request-limits).
+ * 창 안에서는 몰아 보내도 된다: 2026-12-04 실측(Free/Plus 워크스페이스)으로 간격 없이 180번은 13초에 모두 200,
+ * 181번째부터 429 · Retry-After 는 창이 끝날 때까지(약 45초)였다.
+ */
 export const NOTION_PLANS = ["standard", "business"] as const;
 export type NotionPlan = (typeof NOTION_PLANS)[number];
 
