@@ -7,6 +7,7 @@ import type { DatabaseSyncer, RowProgress } from "./database-syncer.js";
 import { computeHash } from "../utils/hash.js";
 import { getLogger } from "../utils/logger.js";
 import { notionIdsEqual, normalizeNotionId, shortNotionId } from "../utils/id.js";
+import { throwIfAborted } from "../utils/abort.js";
 import type { AbortLike } from "../utils/pool.js";
 import { extractInlineDbIds } from "../utils/inline-db-refs.js";
 import { blocksToNfm } from "../converter/blocks-to-nfm.js";
@@ -758,24 +759,44 @@ export class DatabaseDiscovery {
       return this.discoverChildDatabases(pageIds);
     }
     const wanted = new Map(pageIds.map((id) => [normalizeNotionId(id), id]));
-    await this.notionClient.prefetchBlockOwners(
-      databases.flatMap(({ parent }) =>
-        parent.type === "block_id" && parent.block_id ? [parent.block_id] : [],
-      ),
-      signal,
+    const blockParents = databases.flatMap(({ parent }) =>
+      parent.type === "block_id" && parent.block_id ? [parent.block_id] : [],
     );
+    // 블록 안에 둔 DB 는 블록마다 부모를 올라야 주인 페이지를 안다 — 워크스페이스의 블록 속 DB 전부다. 훑을 페이지가
+    // 그보다 적으면(새 볼트의 첫 pull 은 루트 하나) 그 페이지들의 블록을 내려가 찾는 편이 싸다(2026-12-04 실측: 작은 볼트
+    // 첫 pull 이 블록 부모 137번 · 요청 창 대기 30초로 약 60초).
+    const treeScan = this.notionClient.unknownBlockOwners(blockParents).length > pageIds.length;
+    if (!treeScan) await this.notionClient.prefetchBlockOwners(blockParents, signal);
     const found: Array<{ dbId: string; parentPageId: string }> = [];
+    const unread: Array<{ pageId: string; error: string }> = [];
+    if (treeScan) {
+      for (const pageId of pageIds) {
+        throwIfAborted(signal);
+        try {
+          for (const dbId of await this.notionClient.getNestedChildDatabaseIds(pageId)) {
+            found.push({ dbId, parentPageId: pageId });
+          }
+        } catch (error) {
+          if (isNotionObjectNotFound(error) || isNotionAccessDenied(error)) continue;
+          unread.push({ pageId, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    const seen = new Set(found.map(({ dbId }) => normalizeNotionId(dbId)));
     for (const { databaseId, parent } of databases) {
       let owner: string | null = null;
       if (parent.type === "page_id" && parent.page_id) owner = normalizeNotionId(parent.page_id);
+      else if (treeScan) continue;
       else if (parent.type === "block_id" && parent.block_id) {
         const resolved = await this.notionClient.resolveBlockOwnerPage(parent.block_id);
         owner = resolved === null ? null : normalizeNotionId(resolved);
       }
       const parentPageId = owner === null ? undefined : wanted.get(owner);
-      if (parentPageId !== undefined) found.push({ dbId: databaseId, parentPageId });
+      if (parentPageId !== undefined && !seen.has(normalizeNotionId(databaseId))) {
+        found.push({ dbId: databaseId, parentPageId });
+      }
     }
-    return { found, unread: [] };
+    return { found, unread };
   }
 
   private async discoverChildDatabases(pageIds: readonly string[]): Promise<{
