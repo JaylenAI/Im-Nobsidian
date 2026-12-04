@@ -429,6 +429,11 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
     title: page.title,
   });
   // search 는 휴지통 페이지를 돌려주지 않는다(실측 2026-10-28) — 지운 것은 목록에서 빠질 뿐이다.
+  // 휴지통 검색(ADR-058) — 휴지통에 넣은 페이지를 돌려준다. 시험이 색인 지연을 흉내 내려면 덮어쓴다.
+  client.searchTrashedPages.mockImplementation(async () => ({
+    ids: new Set([...pages.values()].filter((page) => page.archived).map((page) => page.id)),
+    complete: true,
+  }));
   client.searchRecentPages.mockImplementation(async () =>
     [...pages.values()].filter((page) => !page.archived).map(recent),
   );

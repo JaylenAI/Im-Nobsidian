@@ -165,6 +165,15 @@ export function httpNotion(rootId: string) {
       return ok(childBlock(page));
     }
     if (path === "users/me") return ok({ object: "user", id: "bot", type: "bot", bot: {} });
+    // 휴지통 검색(ADR-058) — 휴지통에 넣은 페이지만 돌려준다. 그 밖의 search 는 아직 이 가짜가 흉내 내지 않는다.
+    if (method === "POST" && path === "search" && body.filter?.in_trash === true) {
+      const results = [...pages.values()].filter((page) => page.archived).map(pageObject);
+      return ok({ object: "list", results, has_more: false, next_cursor: null });
+    }
+    // DB 발견의 data source search — 이 가짜에는 DB 가 없다.
+    if (method === "POST" && path === "search" && body.filter?.value === "data_source") {
+      return ok({ object: "list", results: [], has_more: false, next_cursor: null });
+    }
     unknown.push(`${method} ${path}`);
     return fail(400, "invalid_request", `fake Notion: ${method} ${path}`);
   }

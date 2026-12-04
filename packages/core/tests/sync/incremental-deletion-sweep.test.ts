@@ -1,11 +1,12 @@
 /**
  * 증분 pull 의 삭제 확인(P2) — Notion 은 지운 것을 목록으로 주지 않는다.
  *
- * search 는 휴지통 페이지를 돌려주지 않고 거르지도 못한다(`in_trash` 400, 실측 2026-10-28). 그래서 증분 pull 은
+ * 예전 search 는 휴지통 페이지를 거르지 못했다(최상위 `in_trash` 400, 실측 2026-10-28). 그래서 증분 pull 은
  * 삭제를 보지 못했고, 다른 볼트에는 전체 대조(기본 1시간)가 돌 때까지 지운 노트가 남았다. 조회 필터를 단 DB 의
  * 행은 전체 대조도 가르지 않아 영영 남았다.
  *
  * 고친 뒤: pull 마다 추적 중인 페이지 · 행을 차례로 몇 개씩 원격에 묻는다. 지워진 페이지 아래는 함께 묻는다.
+ * 0.23(ADR-058): `filter:{in_trash:true}` 검색으로 휴지통에 든 것을 먼저 확인한다 — 차례는 색인 지연의 보정이다.
  */
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { join } from "node:path";
@@ -100,6 +101,8 @@ describe("증분 pull 의 삭제 확인", () => {
     const last = notes[notes.length - 1]!;
     const path = pathOf(last.id);
     trash(last.id);
+    // 휴지통 검색 색인이 늦었다 — 차례가 보정한다.
+    notion.client.searchTrashedPages.mockResolvedValue({ ids: new Set(), complete: true });
 
     quietSearch();
     notion.client.getPage.mockClear();
@@ -169,15 +172,47 @@ describe("증분 pull 의 삭제 확인", () => {
     expect(db.getMeta(DELETION_SWEEP_CURSOR_META_KEY)).toBe(saved);
   });
 
-  it("deleteSync 가 꺼져 있으면 묻지도 지우지도 않는다", async () => {
+  it("휴지통 검색은 지난 검색 뒤만 받는다 — 첫 pull 이 기준을 남기고, 다 받지 못해도 기준이 나아간다", async () => {
+    const orchestrator = build();
+    notion.add("root-page-id", "노트", "본문");
+    await orchestrator.pull();
+    // 첫 pull 은 휴지통을 묻지 않고 기준만 남긴다.
+    expect(notion.client.searchTrashedPages).not.toHaveBeenCalled();
+
+    notion.client.searchTrashedPages.mockResolvedValue({ ids: new Set(), complete: false });
+    await orchestrator.pull();
+    const firstStop = notion.client.searchTrashedPages.mock.calls[0]![0];
+    expect(firstStop).toEqual(expect.any(String));
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await orchestrator.pull();
+    const secondStop = notion.client.searchTrashedPages.mock.calls[1]![0] as string;
+    expect(Date.parse(secondStop)).toBeGreaterThan(Date.parse(firstStop as string));
+  });
+
+  it("deleteSync 가 꺼져 있으면 지우지 않고 알린다 — 휴지통에 든 것만 묻는다(ADR-058)", async () => {
     const orchestrator = build({ deleteSync: false });
     const gone = notion.add("root-page-id", "지울 노트", "본문");
+    notion.add("root-page-id", "남길 노트", "본문");
     await orchestrator.pull();
     trash(gone.id);
 
     notion.client.getPage.mockClear();
-    expect(await orchestrator.pull()).toMatchObject({ deleted: 0 });
-    expect(notion.client.getPage).not.toHaveBeenCalled();
+    expect(await orchestrator.pull()).toMatchObject({
+      deleted: 0,
+      remoteTrashed: ["지울 노트.md"],
+    });
+    // 휴지통 검색에 든 것만 확인한다 — 남길 노트는 묻지 않는다.
+    expect(notion.client.getPage.mock.calls.map(([id]) => id)).toEqual([gone.id]);
     expect(vault.read("지울 노트.md")).toBeDefined();
+    // 상태 확인은 요청 없이 지난 pull 이 적어 둔 것을 알린다.
+    expect((await orchestrator.statusLocal()).remoteTrashed).toEqual(["지울 노트.md"]);
+
+    // Notion 에서 되살리면 다음 pull 이 알림에서 뺀다.
+    notion.edit(gone.id, (page) => {
+      page.archived = false;
+    });
+    expect((await orchestrator.pull()).remoteTrashed).toBeUndefined();
+    expect((await orchestrator.statusLocal()).remoteTrashed).toBeUndefined();
   });
 });
