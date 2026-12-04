@@ -17,7 +17,7 @@ export interface BaseFileOptions {
   readonly rangeEnds?: ReadonlyMap<string, string>;
 }
 
-export type BasesViewType = "table" | "cards" | "list";
+export type BasesViewType = "table" | "cards" | "list" | "kanban";
 
 /** `.base` 에 쓴 보기 하나가 어느 Notion 보기에서 왔나 — `views[]` 와 같은 차례(push 가 고친 보기를 올린다, ADR-046). */
 export interface WrittenBasesView {
@@ -47,8 +47,8 @@ export interface BasesViewMapping {
  * Notion 뷰 타입 → Obsidian Bases 뷰 매핑(SSOT).
  *
  * 볼트에서 고친 보기의 이름 · 열 · 정렬 · 필터는 push 가 Notion 보기에 올린다(ADR-046). 보기 타입은 옮기지
- * 않는다 — 대응이 없는 것은 "보존 + 정직한 degrade 리포트"다. 칸반(Bases 1.14)은 최소 지원 버전(1.12.4)에
- * 없어 보드를 카드로 둔다.
+ * 않는다 — 대응이 없는 것은 "보존 + 정직한 degrade 리포트"다. 보드는 Bases 칸반(1.14 — 플러그인 최소 버전)으로,
+ * 그룹 속성을 찾지 못한 보드만 카드로 둔다(그룹 없는 칸반은 한 줄 더미다).
  *
  * 달력·타임라인은 예전에 `null` 이었다 — 즉 `.base` 에서 **통째로 사라졌다**. 사이드카에는
  * 남지만 Obsidian 을 여는 사람 눈에는 그 뷰가 애초에 없었던 것처럼 보인다. 격자·축은
@@ -59,7 +59,7 @@ export const NOTION_TO_BASES_VIEW: Record<string, BasesViewMapping> = {
   table: { type: "table" },
   gallery: { type: "cards" },
   list: { type: "list" },
-  board: { type: "cards" },
+  board: { type: "kanban" },
   calendar: {
     type: "table",
     degradeReason: "달력 격자는 Bases 미지원 — 날짜 오름차순 표로 격하",
@@ -91,6 +91,8 @@ interface BasesView {
   order?: string[];
   sort?: Array<{ property: string; direction: string }>;
   groupBy?: { property: string; direction: string };
+  /** 칸반 열 차례 — 맨 앞 `null` 은 값 없는 열. 없으면 Bases 가 가나다순으로 둔다. */
+  groupOrder?: Array<string | null>;
   image?: string;
   filters?: BasesFilterNode;
 }
@@ -244,6 +246,13 @@ export class BaseFileGenerator {
         lines.push(`      direction: ${view.groupBy.direction}`);
       }
 
+      if (view.groupOrder) {
+        lines.push("    groupOrder:");
+        for (const group of view.groupOrder) {
+          lines.push(group === null ? "      - null" : `      - ${this.yamlValue(group)}`);
+        }
+      }
+
       if (view.image) {
         lines.push(`    image: ${this.propRef(view.image)}`);
       }
@@ -385,8 +394,11 @@ export class BaseFileGenerator {
           property: this.toNoteRef(propName),
           direction: view.groupBy.sort === "descending" ? "DESC" : "ASC",
         };
+        const order = manualGroupOrder(view.groupBy, schema[propName]);
+        if (basesType === "kanban" && order) result.groupOrder = order;
       }
     }
+    if (basesType === "kanban" && !result.groupBy) result.type = "cards";
 
     // 달력/타임라인은 격자·축을 못 살린다. 그래도 "시간 순서"라는 본래 의도는 남길 수
     // 있으므로, 명시 정렬이 없으면 날짜 속성 오름차순을 넣어 표로 격하한다.
@@ -453,4 +465,18 @@ export class BaseFileGenerator {
     if (/^[a-zA-Z0-9_-]+$/.test(value)) return value;
     return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
   }
+}
+
+/**
+ * Notion 보드의 수동 열 차례 — 선택 · 상태 속성의 옵션 차례, 값 없는 열이 맨 앞(Notion 처럼). 옵션을 모두 적는다 —
+ * Bases 는 groupOrder 에 없는 열의 카드를 보이지 않는다. 다중 선택 · 그 밖의 속성은 Bases 가 정한다(null).
+ */
+export function manualGroupOrder(
+  groupBy: { readonly sort?: string },
+  property: BasePropertySchema | undefined,
+): Array<string | null> | null {
+  if (groupBy.sort !== undefined && groupBy.sort !== "manual") return null;
+  if (!property || (property.type !== "select" && property.type !== "status")) return null;
+  const options = (property.options ?? []).map((option) => option.name);
+  return options.length > 0 ? [null, ...options] : null;
 }

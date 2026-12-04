@@ -163,7 +163,7 @@ describe("BaseFileGenerator", () => {
     expect(result).not.toContain("column:");
   });
 
-  it("board 뷰를 cards로 변환하고 groupBy를 올바른 형식으로 출력한다", () => {
+  it("board 뷰를 kanban 으로 변환하고 groupBy를 올바른 형식으로 출력한다", () => {
     const result = generator.generate(
       makeOptions({
         viewsConfig: {
@@ -187,11 +187,52 @@ describe("BaseFileGenerator", () => {
       }),
     );
 
-    expect(result).toContain("- type: cards");
+    expect(result).toContain("- type: kanban");
     expect(result).toContain("name: Board");
     expect(result).toContain("groupBy:");
     expect(result).toContain("property: Status");
     expect(result).toContain("direction: ASC");
+  });
+
+  describe("칸반 열 차례(P27)", () => {
+    const board = (groupBy: Record<string, unknown>) =>
+      generator.generate(
+        makeOptions({
+          viewsConfig: {
+            databaseId: "db-123",
+            databaseName: "Tasks",
+            lastSynced: "2026-01-01T00:00:00.000Z",
+            views: [{ id: "v3", name: "Board", type: "board", groupBy } as never],
+          },
+        }),
+      );
+
+    it("수동 차례 보드는 선택 옵션 차례를 groupOrder 로 — 값 없는 열이 맨 앞", () => {
+      const result = board({
+        type: "select",
+        propertyId: "s1",
+        propertyName: "Status",
+        sort: "manual",
+      });
+      expect(result).toContain(
+        '    groupOrder:\n      - null\n      - "To Do"\n      - "In Progress"\n      - Done\n',
+      );
+    });
+
+    it("정렬한 보드 · 다중 선택 보드는 groupOrder 를 적지 않는다(Bases 가 정한다)", () => {
+      expect(
+        board({ type: "select", propertyId: "s1", propertyName: "Status", sort: "ascending" }),
+      ).not.toContain("groupOrder");
+      expect(
+        board({ type: "multi_select", propertyId: "t1", propertyName: "Tags", sort: "manual" }),
+      ).not.toContain("groupOrder");
+    });
+
+    it("묶는 속성을 찾지 못한 보드는 카드로 둔다 — 그룹 없는 칸반은 한 줄 더미다", () => {
+      const result = board({ type: "select", propertyId: "없는-id", sort: "manual" });
+      expect(result).toContain("- type: cards");
+      expect(result).not.toContain("- type: kanban");
+    });
   });
 
   it("calendar/timeline 은 버리지 않고 날짜순 표로 격하한다 (R5 D-VIEWDROP)", () => {

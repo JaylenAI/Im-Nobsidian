@@ -120,12 +120,25 @@ describe("SidecarGenerator", () => {
     expect(details.some((d) => d.includes("줄바꿈"))).toBe(true);
   });
 
-  it("수동 그룹 순서는 원래 값을 보존하고 격하를 보고한다 — 정렬된 그룹은 보고하지 않는다", () => {
-    const manual = build([
+  it("보드의 수동 열 차례는 칸반 groupOrder 로 옮겨 격하로 보고하지 않는다(P27)", () => {
+    const s = build([
       {
         id: "v1",
         name: "보드",
         type: "board",
+        groupBy: { type: "status", propertyId: "%5BjiM", sort: "manual" },
+      },
+    ]);
+    expect(s.views[0]!.basesType).toBe("kanban");
+    expect(s.degraded.filter((d) => d.kind === "setting-dropped")).toHaveLength(0);
+  });
+
+  it("수동 그룹 순서를 옮기지 못하면(보드가 아닌 표) 원래 값을 보존하고 격하를 보고한다 — 정렬된 그룹은 보고하지 않는다", () => {
+    const manual = build([
+      {
+        id: "v1",
+        name: "보드",
+        type: "table",
         groupBy: { type: "status", propertyId: "%5BjiM", sort: "manual" },
       },
     ]);
