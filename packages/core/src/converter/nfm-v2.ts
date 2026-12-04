@@ -1072,7 +1072,7 @@ export function nfmV2ToV1(v2: string, pageId: string): NfmV2Read {
 const V1_BLOCK_ATTRS_RE = /[ \t]*\{((?:[ \t]*[A-Za-z][\w-]*="[^"]*")+)[ \t]*\}[ \t]*$/;
 const V1_FENCE_RE = /^(`{3,})([^`]*)$/;
 const V1_CONTAINER_RE =
-  /^<(details|callout|columns|column|tabs|tab|table|synced_block|synced_block_reference)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>[ \t]*$/;
+  /^<(details|callout|columns|column|tabs|tab|table|synced_block|synced_block_reference|meeting-notes)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>[ \t]*$/;
 const V1_HEADING_RE = /^(#{1,6})[ \t]+(\S.*)$/;
 const V1_TODO_RE = /^[-*+][ \t]+\[([ xX])\](?:[ \t]+(.*))?$/;
 const V1_BULLET_RE = /^[-*+](?:[ \t]+(.*))?$/;
@@ -1594,6 +1594,13 @@ function containerV2(node: Extract<V1Node, { t: "container" }>, ctx: WriteContex
       );
     case "synced_block_reference":
       return [`<synced-block-reference${attrString([["url", node.attrs.get("url")]])} />`];
+    case "meeting-notes":
+      // 여는 태그만 — Notion 이 회의록을 내용째 둔다(P29 · `meeting-notes.ts`).
+      return [
+        `<meeting-notes${attrString([
+          ["view-url", node.attrs.get("readOnlyViewMeetingNoteUrl") ?? node.attrs.get("view-url")],
+        ])} />`,
+      ];
     default: {
       const attrSource = attrString([...node.attrs]);
       return wrapped(

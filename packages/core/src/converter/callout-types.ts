@@ -23,6 +23,8 @@ const CALLOUT_ICONS: ReadonlyArray<readonly [icon: string, types: readonly strin
   ["\u{1F41B}", ["bug"]],
   ["\u{1F4CB}", ["example"]],
   ["\u{1F4AC}", ["quote", "cite"]],
+  // Notion 회의록 — 받을 때만 만든다(`meeting-notes`, P29).
+  ["\u{1F399}", ["meeting"]],
 ];
 
 /** 아이콘을 알 수 없는 콜아웃의 종류 — Obsidian 도 모르는 종류를 이것처럼 그린다. */
