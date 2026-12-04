@@ -61,6 +61,8 @@ export interface PullJson {
   readonly restored: number;
   /** 되살린(dry-run 은 되살릴) 노트 · 행의 경로 — `restored` 의 목록. */
   readonly restoredPaths: readonly string[];
+  /** Notion 휴지통에 있지만 볼트에 남긴 노트(`sync.deleteSync` 꺼짐). */
+  readonly remoteTrashed: readonly string[];
   /** 받은 원격에 로컬 편집을 합친 노트 · 행(merge 전략) — `updated` 에도 센다. */
   readonly mergedPaths: readonly string[];
   /** 상태 기록에 없던 같은 자리의 노트를 Notion 페이지와 다시 이은 것(P7) — `created` 에 세지 않는다. */
@@ -143,6 +145,7 @@ export function pullJson(result: PullResult): PullJson {
     deleted: result.deleted,
     restored: result.restored,
     restoredPaths: result.restoredPaths ?? [],
+    remoteTrashed: result.remoteTrashed ?? [],
     mergedPaths: result.mergedPaths ?? [],
     relinkedPaths: result.relinkedPaths ?? [],
     relinkPending: result.relinkPending ?? false,

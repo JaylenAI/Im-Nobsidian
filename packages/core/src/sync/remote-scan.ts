@@ -26,6 +26,19 @@ export const LAST_PULL_META_KEY = "last_pull_at";
  */
 export const PENDING_DATABASES_META_KEY = "db_pull_pending";
 
+/** 블록 → 그 블록을 품은 페이지 표(JSON 객체) — 전체 대조 · DB 발견이 같은 블록 부모를 다시 묻지 않게. */
+export const BLOCK_OWNERS_META_KEY = "block_owners";
+
+/** JSON 으로 둔 상태 메타를 읽는다. 없거나 깨졌으면 null. */
+export function parseJsonMeta(raw: string | null): unknown {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
+
 export type RemoteScan =
   | { readonly kind: "full"; readonly reason: FullScanReason }
   | {

@@ -161,6 +161,54 @@ describe("하위 DB 블록 스캔은 처음 한 번만", () => {
     expect([...vault.files.keys()].some((path) => path.endsWith("/F1.md"))).toBe(true);
   });
 
+  // 0.23 — 페이지마다 자식 블록을 읽던 것을 DB search 한 번(워크스페이스 DB 100개당 1번)으로 바꿨다(ADR-058).
+  describe("DB 를 search 로 한꺼번에 찾는다", () => {
+    const OTHER = "db000000-0000-4000-8000-0000000000d4";
+    const BLOCK = "b1000000-0000-4000-8000-0000000000e5";
+
+    it("--force 는 페이지를 하나씩 훑지 않고, 추적 페이지 · 블록 안에 든 DB 만 받는다", async () => {
+      at("10:05:00");
+      await orchestrator.pull();
+      const a = db.getAll().find((r) => r.obsidianPath === "A.md")!.notionPageId!;
+      notion.add(FOUND, "F1", "", {});
+      notion.add(OTHER, "O1", "", {});
+      notion.client.getDatabaseSyncability.mockResolvedValue({ title: "Found", queryable: true });
+      notion.client.searchAllDatabases.mockResolvedValue([
+        // A 의 콜아웃 안에 둔 DB — 블록을 품은 페이지까지 오른다.
+        { databaseId: FOUND, parent: { type: "block_id", block_id: BLOCK } },
+        // 볼트 밖 페이지의 DB — 받지 않는다.
+        {
+          databaseId: OTHER,
+          parent: { type: "page_id", page_id: "11111111-2222-4333-8444-555555555555" },
+        },
+      ]);
+      notion.client.resolveBlockOwnerPage.mockImplementation(async (blockId: string) =>
+        blockId === BLOCK ? a : null,
+      );
+      vi.clearAllMocks();
+      at("10:10:00");
+
+      const result = await orchestrator.pull({ force: true });
+
+      expect(result).toMatchObject({ failed: [] });
+      expect(notion.client.searchAllDatabases).toHaveBeenCalledTimes(1);
+      expect(scanned()).toBe(0);
+      expect([...vault.files.keys()].some((path) => path.endsWith("/F1.md"))).toBe(true);
+      expect([...vault.files.keys()].some((path) => path.endsWith("/O1.md"))).toBe(false);
+    });
+
+    it("search 가 실패하면 예전처럼 페이지마다 훑는다", async () => {
+      at("10:05:00");
+      await orchestrator.pull();
+      notion.client.searchAllDatabases.mockRejectedValue(new Error("일시 장애"));
+      vi.clearAllMocks();
+      at("10:10:00");
+
+      expect(await orchestrator.pull({ force: true })).toMatchObject({ failed: [] });
+      expect(scanned()).toBe(3);
+    });
+  });
+
   it("루트가 그대로면 훑지 않는다", async () => {
     at("10:05:00");
     await orchestrator.pull();

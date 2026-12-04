@@ -544,7 +544,9 @@ export class DatabaseDiscovery {
           ? [root, ...retry.parents]
           : retry.parents;
       if (scanIds.length > 0) {
-        const { found, unread } = await this.discoverChildDatabases(scanIds);
+        const { found, unread } = scanAll
+          ? await this.discoverDatabasesViaSearch(scanIds, signal)
+          : await this.discoverChildDatabases(scanIds);
         for (const { dbId, parentPageId } of found) {
           await register(dbId, parentPageId);
         }
@@ -687,6 +689,53 @@ export class DatabaseDiscovery {
       }
     }
     return changed;
+  }
+
+  /**
+   * 워크스페이스의 DB 를 search 로 한꺼번에 받아, 품은 페이지가 `pageIds` 에 든 것만 고른다 — 페이지마다 자식 블록을 읽던
+   * 것({@link discoverChildDatabases})을 대신한다. 요청 수가 추적 페이지 수가 아니라 워크스페이스 DB 수 / 100 이다(2026-12-04
+   * 실측: 노트 150개 볼트에서 157번 → 13번). 블록 안에 둔 DB 는 블록을 품은 페이지까지 오른다 — 그 표는 실행을 넘어 둔다.
+   *
+   * 링크드 뷰(다른 DB 를 보여 주는 블록)는 DB 가 아니라 search 에 없다 — 받은 본문에서 찾는다(아래 (2)). search 가 실패하면
+   * 예전처럼 페이지마다 읽는다.
+   */
+  private async discoverDatabasesViaSearch(
+    pageIds: readonly string[],
+    signal?: AbortLike,
+  ): Promise<{
+    found: Array<{ dbId: string; parentPageId: string }>;
+    unread: Array<{ pageId: string; error: string }>;
+  }> {
+    let databases: Awaited<ReturnType<NotionClient["searchAllDatabases"]>>;
+    try {
+      databases = await this.notionClient.searchAllDatabases(signal);
+    } catch (error) {
+      getLogger().warn(
+        `[Im-Nobsidian] DB 를 search 로 찾지 못해 페이지마다 읽습니다: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return this.discoverChildDatabases(pageIds);
+    }
+    const wanted = new Map(pageIds.map((id) => [normalizeNotionId(id), id]));
+    await this.notionClient.prefetchBlockOwners(
+      databases.flatMap(({ parent }) =>
+        parent.type === "block_id" && parent.block_id ? [parent.block_id] : [],
+      ),
+      signal,
+    );
+    const found: Array<{ dbId: string; parentPageId: string }> = [];
+    for (const { databaseId, parent } of databases) {
+      let owner: string | null = null;
+      if (parent.type === "page_id" && parent.page_id) owner = normalizeNotionId(parent.page_id);
+      else if (parent.type === "block_id" && parent.block_id) {
+        const resolved = await this.notionClient.resolveBlockOwnerPage(parent.block_id);
+        owner = resolved === null ? null : normalizeNotionId(resolved);
+      }
+      const parentPageId = owner === null ? undefined : wanted.get(owner);
+      if (parentPageId !== undefined) found.push({ dbId: databaseId, parentPageId });
+    }
+    return { found, unread: [] };
   }
 
   private async discoverChildDatabases(pageIds: readonly string[]): Promise<{

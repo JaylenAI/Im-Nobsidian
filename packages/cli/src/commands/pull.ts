@@ -21,6 +21,7 @@ import {
   failedCountText,
   remoteScanLines,
   restoredLines,
+  trashedKeptLines,
   mergedLines,
   relinkedLines,
   undiscoveredDatabaseLines,
@@ -124,6 +125,7 @@ export const pullCommand = new Command("pull")
       for (const line of schemaFollowedLines(result.schemaFollowed)) console.log(`  ${line}`);
       for (const line of heldSidecarLines(result.heldSidecars)) console.log(`  ${line}`);
       for (const line of heldBaseLines(result.heldBases)) console.log(`  ${line}`);
+      for (const line of trashedKeptLines(result.remoteTrashed)) console.log(`  ${line}`);
       for (const line of restoredLines(result.restoredPaths, options.dryRun)) {
         console.log(`  ${line}`);
       }

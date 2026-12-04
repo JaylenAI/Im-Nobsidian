@@ -41,7 +41,14 @@ import { shapeAppendRequests, type BlockRequest } from "./block-tree.js";
 import { richTextChunks } from "./rich-text.js";
 import { iconValueOf } from "./decoration-values.js";
 import { propertyDefinitionOf } from "../view/property-definition.js";
-import { NOTION_API_VERSION } from "../constants/notion-api.js";
+import {
+  DATA_SOURCE_QUERY_INTERVAL_MS,
+  NOTION_API_VERSION,
+  NOTION_RATE_WINDOW_MS,
+  PARALLEL_READS,
+  requestBudgetPerWindow,
+  type NotionPlan,
+} from "../constants/notion-api.js";
 
 /**
  * Notion SDK 의 404(`object_not_found`) 판별 — 링크드 DB·미공유 데이터 소스·삭제된
@@ -159,6 +166,9 @@ const NOT_IDEMPOTENT = { idempotent: false } as const;
 /** 블록을 새로 만드는 쓰기 — Free 워크스페이스 블록 한도에 막힌 동안은 보내지 않는다({@link NotionBlockLimitError}). */
 const CREATES_BLOCKS = { idempotent: false, createsBlocks: true } as const;
 
+/** data source 조회 — 창 예산에 더해 조회끼리의 간격을 지킨다. */
+const DATA_SOURCE_QUERY = { dataSourceQuery: true } as const;
+
 /** {@link NotionClient.searchRecentPages} 의 한 줄. */
 export interface RecentPage {
   readonly id: string;
@@ -271,6 +281,8 @@ export interface NotionClientOptions {
   readonly concurrency?: number;
   readonly timeoutMs?: number;
   readonly rateLimitIntervalMs?: number;
+  /** 워크스페이스 요금제 — 60초 창에 보낼 요청 수를 정한다(`advanced.notionPlan`). */
+  readonly notionPlan?: NotionPlan;
   readonly maxRetries?: number;
   readonly retryBaseDelayMs?: number;
   readonly retryBackoffFactor?: number;
@@ -303,6 +315,8 @@ export class NotionClient {
   private readonly propertyMapper: PropertyMapper;
 
   private readonly minRequestInterval: number;
+  /** 60초 창마다 보낼 요청 수({@link requestBudgetPerWindow}). */
+  private readonly windowBudget: number;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
   private readonly retryBackoffFactor: number;
@@ -344,7 +358,8 @@ export class NotionClient {
       options.notifications ?? DEFAULT_CONFIG.sync.notifications,
     );
     this.sema = new Sema(options.concurrency ?? defaults.concurrency);
-    this.minRequestInterval = options.rateLimitIntervalMs ?? defaults.rateLimitIntervalMs;
+    this.minRequestInterval = options.rateLimitIntervalMs ?? defaults.minRequestIntervalMs;
+    this.windowBudget = requestBudgetPerWindow(options.notionPlan ?? defaults.notionPlan);
     this.maxRetries = options.maxRetries ?? defaults.maxRetries;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? defaults.retryBaseDelayMs;
     this.retryBackoffFactor = options.retryBackoffFactor ?? defaults.retryBackoffFactor;
@@ -362,7 +377,8 @@ export class NotionClient {
       token: config.notion.token,
       concurrency: a.concurrency,
       timeoutMs: a.timeoutMs,
-      rateLimitIntervalMs: a.rateLimitIntervalMs,
+      rateLimitIntervalMs: a.minRequestIntervalMs,
+      notionPlan: a.notionPlan,
       maxRetries: a.maxRetries,
       retryBaseDelayMs: a.retryBaseDelayMs,
       retryBackoffFactor: a.retryBackoffFactor,
@@ -1013,14 +1029,16 @@ export class NotionClient {
     dataSourceId: string,
     options?: { startCursor?: string; pageSize?: number; filter?: unknown; sorts?: unknown },
   ): Promise<{ results: PageObjectResponse[]; nextCursor: string | null; incomplete: boolean }> {
-    const response = await this.withRateLimit(() =>
-      this.client.dataSources.query({
-        data_source_id: dataSourceId,
-        start_cursor: options?.startCursor,
-        page_size: options?.pageSize ?? this.defaultPageSize,
-        filter: options?.filter as never,
-        sorts: options?.sorts as never,
-      }),
+    const response = await this.withRateLimit(
+      () =>
+        this.client.dataSources.query({
+          data_source_id: dataSourceId,
+          start_cursor: options?.startCursor,
+          page_size: options?.pageSize ?? this.defaultPageSize,
+          filter: options?.filter as never,
+          sorts: options?.sorts as never,
+        }),
+      DATA_SOURCE_QUERY,
     );
     // DB 안에 둔 DB 는 결과에 `object: "data_source"` 로 섞여 온다 — 행이 아니므로 뺀다.
     // 페이지로 받으면 `object_not_found` 로 pull 마다 실패로 남았다(2026-10-22 실데이터 E2E).
@@ -1724,6 +1742,179 @@ export class NotionClient {
     return all;
   }
 
+  /**
+   * 블록 → 그 블록을 품은 페이지(정규화 id). 페이지가 아니면(DB · 워크스페이스) null. 실행을 넘어 상태 메타에 둔다
+   * ({@link exportBlockOwners}) — API 로는 블록을 다른 페이지로 옮길 수 없다. 화면에서 옮긴 블록이 id 를 지키는지는 확인하지
+   * 못했다 — 그래서 `--force` 는 이 표를 비우고 처음부터 묻는다.
+   * 예전에는 전체 대조마다 워크스페이스의 블록 부모를 처음부터 다시 물었다(2026-12-04 실측: 대조 한 번에 47번).
+   */
+  private readonly blockOwners = new Map<string, string | null>();
+  private readonly blockOwnersInFlight = new Map<string, Promise<string | null>>();
+
+  /** 상태 메타에 둘 블록 → 페이지 표. */
+  exportBlockOwners(): Record<string, string | null> {
+    return Object.fromEntries(this.blockOwners);
+  }
+
+  /** 지난 실행이 둔 블록 → 페이지 표를 읽는다. 모르는 모양은 버린다. */
+  importBlockOwners(entries: unknown): void {
+    if (!entries || typeof entries !== "object" || Array.isArray(entries)) return;
+    for (const [block, owner] of Object.entries(entries as Record<string, unknown>)) {
+      if (typeof owner === "string" || owner === null) this.blockOwners.set(block, owner);
+    }
+  }
+
+  /**
+   * 블록을 품은 페이지까지 블록 부모를 거슬러 오른다. 거쳐 간 블록을 모두 적는다 — 한 컬럼 묶음의 다른 열에 든 형제
+   * 페이지가 같은 사슬을 다시 오르지 않는다. 읽지 못하면 null 이고 적지 않는다(다음에 다시 묻는다).
+   */
+  /**
+   * 여러 블록의 주인 페이지를 한꺼번에 알아 둔다 — 서로 기다릴 필요가 없어 {@link PARALLEL_READS} 개씩 보낸다. 예전에는
+   * 하나씩 차례로 올라 전체 대조 한 번에 블록 부모 177번이 48초였다(2026-12-04 실측, `--force`). 알아 둔 것은
+   * {@link resolveBlockOwnerPage} 가 표에서 바로 답한다.
+   */
+  async prefetchBlockOwners(blockIds: Iterable<string>, signal?: AbortLike): Promise<void> {
+    const pending = [
+      ...new Set([...blockIds].filter((id) => !this.blockOwners.has(normalizeNotionId(id)))),
+    ];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < pending.length) {
+        throwIfAborted(signal);
+        await this.resolveBlockOwnerPage(pending[next++]!);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL_READS, pending.length) }, worker));
+  }
+
+  async resolveBlockOwnerPage(blockId: string, depth = 0): Promise<string | null> {
+    const key = normalizeNotionId(blockId);
+    const cached = this.blockOwners.get(key);
+    if (cached !== undefined) return cached;
+    // 같은 블록을 다른 갈래가 이미 묻고 있으면 그 답을 기다린다 — 한꺼번에 오를 때 같은 사슬을 두 번 묻지 않게.
+    const inFlight = this.blockOwnersInFlight.get(key);
+    if (inFlight) return inFlight;
+    if (depth >= 20) return null;
+    const asking = (async (): Promise<string | null> => {
+      let bp: { type: string; page_id?: string; block_id?: string };
+      try {
+        bp = ((await this.getBlock(blockId)) as unknown as { parent: typeof bp }).parent;
+      } catch (error) {
+        // 부모 해소 실패 = 이 블록에 중첩된 페이지 · DB 가 결과에서 조용히 빠진다는 뜻이다 — 알린다(R12-B).
+        // 적어 두지 않는다 — 다음에 다시 묻는다.
+        getLogger().warn(
+          `[Im-Nobsidian] 부모 블록 해소 실패 (${blockId}) — 이 블록에 중첩된 페이지 · DB 는 ` +
+            `이번 search 디스커버리에서 제외됨: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return null;
+      }
+      let owner: string | null;
+      if (bp?.type === "page_id" && bp.page_id) owner = bp.page_id;
+      else if (bp?.type === "block_id" && bp.block_id) {
+        owner = await this.resolveBlockOwnerPage(bp.block_id, depth + 1);
+        // 위 사슬을 읽지 못했으면(표에 없음) 이 블록도 적지 않는다.
+        if (owner === null && !this.blockOwners.has(normalizeNotionId(bp.block_id))) return null;
+      } else owner = null; // data_source_id/database_id/workspace → 페이지 소유자 아님
+      this.blockOwners.set(key, owner);
+      return owner;
+    })();
+    this.blockOwnersInFlight.set(key, asking);
+    try {
+      return await asking;
+    } finally {
+      this.blockOwnersInFlight.delete(key);
+    }
+  }
+
+  /**
+   * 워크스페이스의 data source 를 bulk search 로 열거한다(100/요청) — DB 발견용. 휴지통은 뺀다. 한 DB 의 data source 가
+   * 여럿이면 DB 는 한 번만 싣는다.
+   */
+  async searchAllDatabases(
+    signal?: AbortLike,
+  ): Promise<
+    Array<{ databaseId: string; parent: { type: string; page_id?: string; block_id?: string } }>
+  > {
+    const byDatabase = new Map<
+      string,
+      { databaseId: string; parent: { type: string; page_id?: string; block_id?: string } }
+    >();
+    let cursor: string | undefined;
+    do {
+      throwIfAborted(signal);
+      const r = await this.withRateLimit(() =>
+        this.client.search({
+          filter: { property: "object", value: "data_source" },
+          start_cursor: cursor,
+          page_size: this.defaultPageSize,
+        }),
+      );
+      for (const result of r.results as unknown as Array<{
+        in_trash?: boolean;
+        archived?: boolean;
+        parent?: { type?: string; database_id?: string };
+        database_parent?: { type: string; page_id?: string; block_id?: string };
+      }>) {
+        if (result.in_trash || result.archived) continue;
+        const databaseId = result.parent?.database_id;
+        if (!databaseId || !result.database_parent) continue;
+        byDatabase.set(normalizeNotionId(databaseId), {
+          databaseId: normalizeNotionId(databaseId),
+          parent: result.database_parent,
+        });
+      }
+      cursor = r.has_more ? (r.next_cursor ?? undefined) : undefined;
+    } while (cursor);
+    return [...byDatabase.values()];
+  }
+
+  /**
+   * 휴지통에 있는 페이지 · DB 를 수정 시각 최신순으로 받는다 — `stopAt` 보다 먼저 고친 것이 나오면 멈춘다. 휴지통에 넣으면
+   * 그 페이지의 수정 시각이 넣은 때로 바뀐다(2026-12-04 실측). 2025-09-03 판에서 `filter: { in_trash: true }` 는 이제
+   * 200 이다(2026-10-28 에는 400 이었다 — ADR-058).
+   *
+   * 색인은 몇십 초 늦을 수 있고 «모두 돌려준다» 는 보장이 없다 — 부른 쪽이 후보를 페이지 조회로 확인하고, 하나씩 묻는
+   * 차례(deletion-sweep)를 보정으로 남긴다.
+   *
+   * @param maxRequests 이만큼 받고 멈춘다 — 처음 보는 휴지통이 커도 비용을 묶는다.
+   * @returns 압축하지 않은 정규화 id 의 집합과 다 받았는지
+   */
+  async searchTrashedPages(
+    stopAt: string | null,
+    maxRequests: number,
+    signal?: AbortLike,
+  ): Promise<{ readonly ids: Set<string>; readonly complete: boolean }> {
+    const ids = new Set<string>();
+    const stopMs = stopAt === null ? NaN : Date.parse(stopAt);
+    let cursor: string | undefined;
+    for (let sent = 0; sent < maxRequests; sent++) {
+      throwIfAborted(signal);
+      const r = await this.withRateLimit(() =>
+        this.client.search({
+          filter: { in_trash: true } as never,
+          sort: { direction: "descending", timestamp: "last_edited_time" },
+          start_cursor: cursor,
+          page_size: this.defaultPageSize,
+        }),
+      );
+      let reachedStop = false;
+      for (const result of r.results as unknown as Array<{
+        id: string;
+        last_edited_time?: string;
+      }>) {
+        const edited = result.last_edited_time ? Date.parse(result.last_edited_time) : NaN;
+        if (Number.isFinite(stopMs) && Number.isFinite(edited) && edited < stopMs) {
+          reachedStop = true;
+          break;
+        }
+        ids.add(normalizeNotionId(result.id));
+      }
+      if (reachedStop || !r.has_more || !r.next_cursor) return { ids, complete: true };
+      cursor = r.next_cursor;
+    }
+    return { ids, complete: false };
+  }
+
   /** 워크스페이스에서 통합에 공유된 모든 페이지를 bulk search 로 열거한다(100/요청). */
   async searchAllPages(signal?: AbortLike): Promise<PageObjectResponse[]> {
     const pages: PageObjectResponse[] = [];
@@ -1771,44 +1962,7 @@ export class NotionClient {
       database_id?: string;
     };
 
-    // block_id → 소유 페이지 id(없으면 null). 같은 블록 재해석을 막는 memo — 거쳐 간 블록을 모두 적는다.
-    // 예전에는 시작 블록만 적어, 한 컬럼 묶음의 다른 열에 든 형제 페이지가 같은 사슬을 다시 올랐다.
-    const blockOwner = new Map<string, string | null>();
-    const resolveBlockOwner = async (blockId: string): Promise<string | null> => {
-      const seen = new Set<string>();
-      const settle = (owner: string | null): string | null => {
-        for (const b of seen) blockOwner.set(b, owner);
-        return owner;
-      };
-      let bid = blockId;
-      for (let i = 0; i < 20 && bid && !seen.has(bid); i++) {
-        const cached = blockOwner.get(bid);
-        if (cached !== undefined) return settle(cached);
-        seen.add(bid);
-        let bp: Parent;
-        try {
-          bp = ((await this.getBlock(bid)) as unknown as { parent: Parent }).parent;
-        } catch (error) {
-          // 부모 해소 실패 = 이 블록에 중첩된 페이지가 결과에서 조용히 빠진다는 뜻이다.
-          // 같은 파일의 직접 순회(getChildPagesRecursive)는 스킵할 때 warn 을 남기는데
-          // 이 경로만 침묵했다 — 유실을 관측 가능하게 맞춘다(R12-B).
-          getLogger().warn(
-            `[Im-Nobsidian] 부모 블록 해소 실패 (${bid}) — 이 블록에 중첩된 페이지는 ` +
-              `search 디스커버리에서 제외됨: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-          );
-          return settle(null);
-        }
-        if (bp.type === "page_id" && bp.page_id) return settle(bp.page_id);
-        if (bp.type === "block_id" && bp.block_id) {
-          bid = bp.block_id;
-          continue;
-        }
-        return settle(null); // data_source_id/database_id/workspace → 페이지 소유자 아님
-      }
-      return null;
-    };
+    const resolveBlockOwner = (blockId: string) => this.resolveBlockOwnerPage(blockId);
 
     // pageId(normalized) → root 하위 여부. 체인 전체를 한 번에 memo 한다.
     const memo = new Map<string, boolean>();
@@ -1844,6 +1998,17 @@ export class NotionClient {
       for (const c of chain) memo.set(c, result);
       return result;
     };
+
+    // 블록 안에 둔 페이지의 주인을 먼저 한꺼번에 알아 둔다 — 아래 차례 판정은 표에서 답을 얻는다.
+    await this.prefetchBlockOwners(
+      all.flatMap((p) => {
+        const parent = p.parent as Parent;
+        return parent.type === "block_id" && parent.block_id && !isTrashedOrArchived(p)
+          ? [parent.block_id]
+          : [];
+      }),
+      signal,
+    );
 
     const out: PageObjectResponse[] = [];
     for (const p of all) {
@@ -2064,7 +2229,12 @@ export class NotionClient {
    */
   private async withRateLimit<T>(
     fn: () => Promise<T>,
-    options?: { readonly idempotent?: boolean; readonly createsBlocks?: boolean },
+    options?: {
+      readonly idempotent?: boolean;
+      readonly createsBlocks?: boolean;
+      /** data source 조회 — 창 예산과 함께 {@link DATA_SOURCE_QUERY_INTERVAL_MS} 간격도 지킨다. */
+      readonly dataSourceQuery?: boolean;
+    },
   ): Promise<T> {
     const idempotent = options?.idempotent ?? true;
     if (options?.createsBlocks && this.blockLimit) {
@@ -2078,7 +2248,7 @@ export class NotionClient {
     for (let attempt = 0; ; attempt++) {
       await this.sema.acquire();
       try {
-        await this.waitForTurn();
+        await this.waitForTurn(options?.dataSourceQuery ?? false);
         return await fn();
       } catch (error: unknown) {
         if (isWorkspaceBlockLimit(error)) {
@@ -2119,16 +2289,39 @@ export class NotionClient {
     }
   }
 
-  /** 슬롯을 쥔 뒤의 발사 대기 — 전역 쿨다운(429)과 최소 요청 간격을 함께 지킨다. */
-  private async waitForTurn(): Promise<void> {
+  /**
+   * 지난 60초 창 안에 나간 요청의 발사 시각(오름차순). 창 예산({@link windowBudget})을 넘지 않게 센다.
+   *
+   * Notion 의 한도는 «60초 창마다 N번» 이다 — 창 안에서는 몰아 보내도 된다(2026-12-04 실측). 예전에는 모든 요청을
+   * 350ms 간격으로 고르게 늘어놓아, 요청 60번짜리 동기화도 21초가 걸렸다. 이제 창 예산 안에서는 바로 보내고,
+   * 예산을 다 쓰면 가장 오래된 요청이 창을 벗어날 때까지 기다린다.
+   */
+  private readonly sentAt: number[] = [];
+
+  /** 다음 data source 조회가 나갈 수 있는 가장 이른 시각(epoch ms). */
+  private nextQueryAt = 0;
+
+  /** 슬롯을 쥔 뒤의 발사 대기 — 전역 쿨다운(429) · 창 예산 · 최소 요청 간격을 함께 지킨다. */
+  private async waitForTurn(dataSourceQuery: boolean): Promise<void> {
     for (;;) {
       const cooldownMs = this.cooldownUntil - Date.now();
       if (cooldownMs > 0) await sleep(cooldownMs);
 
+      // 창을 벗어난 기록을 버리고, 예산이 찼으면 가장 오래된 요청이 창을 벗어날 때까지 기다린다.
+      const windowStart = Date.now() - NOTION_RATE_WINDOW_MS;
+      while (this.sentAt.length > 0 && this.sentAt[0]! <= windowStart) this.sentAt.shift();
+      if (this.sentAt.length >= this.windowBudget) {
+        await sleep(this.sentAt[0]! + NOTION_RATE_WINDOW_MS - Date.now() + 1);
+        continue;
+      }
+
       // 기다리기 «전에» 자리를 잡는다 — 잠든 사이 다른 칸이 같은 자리를 잡지 못한다.
       const now = Date.now();
-      const at = Math.max(now, this.nextRequestAt);
+      let at = Math.max(now, this.nextRequestAt);
+      if (dataSourceQuery) at = Math.max(at, this.nextQueryAt);
       this.nextRequestAt = at + this.minRequestInterval;
+      if (dataSourceQuery) this.nextQueryAt = at + DATA_SOURCE_QUERY_INTERVAL_MS;
+      this.sentAt.push(at);
       if (at > now) await sleep(at - now);
       // 기다리는 사이 다른 칸이 429 를 맞았으면 쿨다운 뒤로 다시 줄을 선다
       if (this.cooldownUntil <= Date.now()) return;

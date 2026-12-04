@@ -222,6 +222,23 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       });
 
     new Setting(containerEl)
+      .setName("Notion 요금제")
+      .setDesc(
+        "Notion 은 요금제마다 1분에 받는 요청 수가 다릅니다(Free · Plus 180회, Business · Enterprise 600회). " +
+          "맞게 고르면 큰 동기화가 그만큼 빨라집니다. 실제보다 높게 고르면 Notion 이 잠시 요청을 막습니다.",
+      )
+      .addDropdown((dropdown) => {
+        dropdown.addOption("standard", "Free · Plus (기본)");
+        dropdown.addOption("business", "Business · Enterprise");
+        dropdown
+          .setValue(settings.notionPlan ?? DEFAULT_CONFIG.advanced.notionPlan)
+          .onChange(async (value) => {
+            settings.notionPlan = value === "business" ? "business" : "standard";
+            await this.changeConnection();
+          });
+      });
+
+    new Setting(containerEl)
       .setName("자동 동기화")
       .setDesc(
         `노트를 고치면 ${DEFAULT_WATCH_DEBOUNCE_MS / 1000}초 뒤에, 그리고 아래 간격마다 동기화합니다(동기화 방향을 따름). ` +

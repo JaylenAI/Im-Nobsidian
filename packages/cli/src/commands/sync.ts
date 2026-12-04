@@ -10,6 +10,7 @@ import {
   duration,
   readOnlySkipLines,
   restoredLines,
+  trashedKeptLines,
   mergedLines,
   relinkedLines,
   undiscoveredDatabaseLines,
@@ -133,6 +134,7 @@ export const syncCommand = new Command("sync")
       for (const line of readOnlySkipLines(pushResult.readOnlySkipped, options.dryRun))
         console.log(`  ${line}`);
       for (const line of schemaFollowedLines(pullResult.schemaFollowed)) console.log(`  ${line}`);
+      for (const line of trashedKeptLines(pullResult.remoteTrashed)) console.log(`  ${line}`);
       for (const line of restoredLines(pullResult.restoredPaths, options.dryRun)) {
         console.log(`  ${line}`);
       }

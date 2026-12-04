@@ -81,6 +81,9 @@ describe("pull 경로 충돌 — 동명 페이지 (덮어쓰기·churn 회귀 �
     const client = new NotionClient({ token: "offline-test" });
     // 봇 id 는 원격 판정에 쓴다(N-05) — 오프라인 시험이 users.me 로 나가지 않게.
     vi.spyOn(client, "getBotUserId").mockResolvedValue(MOCK_BOT_USER_ID);
+    // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
+    vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
+    vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
     vi.spyOn(client, "getChildPagesRecursive").mockResolvedValue(order.map((id) => PAGES.get(id)!));
     vi.spyOn(client, "getPage").mockImplementation(async (id: string) => {
       const found = PAGES.get(id);
@@ -182,6 +185,9 @@ describe("pull 경로 충돌 — 동명 페이지 (덮어쓰기·churn 회귀 �
     const client = new NotionClient({ token: "offline-test" });
     // 봇 id 는 원격 판정에 쓴다(N-05) — 오프라인 시험이 users.me 로 나가지 않게.
     vi.spyOn(client, "getBotUserId").mockResolvedValue(MOCK_BOT_USER_ID);
+    // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
+    vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
+    vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
     vi.spyOn(client, "getChildPagesRecursive").mockResolvedValue([...PAGES.values()]);
     vi.spyOn(client, "getPage").mockImplementation(async (id: string) => PAGES.get(id)!);
     vi.spyOn(client, "getPageMarkdown").mockImplementation(

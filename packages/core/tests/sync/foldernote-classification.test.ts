@@ -80,6 +80,9 @@ describe("폴더노트 분류 — 컨테이너 중첩 자식 (본문분리 회�
     const client = new NotionClient({ token: "offline-test" });
     // 봇 id 는 원격 판정에 쓴다(N-05) — 오프라인 시험이 users.me 로 나가지 않게.
     vi.spyOn(client, "getBotUserId").mockResolvedValue(MOCK_BOT_USER_ID);
+    // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
+    vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
+    vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
 
     // 네트워크 메서드만 stub — extractTitle/extractParentId 등 순수 로직은 실제 사용.
     // 발견은 root 서브트리 순회 → 순회 결과의 각 페이지 부모를 해소하며 _childParentIds 구성
@@ -152,6 +155,9 @@ describe("폴더노트 분류 — 컨테이너 중첩 자식 (본문분리 회�
 
     const client = new NotionClient({ token: "offline-test" });
     vi.spyOn(client, "getBotUserId").mockResolvedValue(MOCK_BOT_USER_ID);
+    // 휴지통 검색 · DB search 는 오프라인 시험이 실제로 나가지 않게(ADR-058).
+    vi.spyOn(client, "searchTrashedPages").mockResolvedValue({ ids: new Set(), complete: true });
+    vi.spyOn(client, "searchAllDatabases").mockRejectedValue(new Error("오프라인"));
     const plain = page(LEAF, "Plain", {
       type: "page_id",
       page_id: ROOT,
