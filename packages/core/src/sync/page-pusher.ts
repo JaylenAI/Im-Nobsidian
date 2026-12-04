@@ -630,8 +630,10 @@ export class PagePusher {
     const settles = drift === "none";
 
     const hash = computeHash(content);
-    this.journal.begin(record.id, hash);
-    const pushed = await this.pushUpdatePage(record.notionPageId, conversionResult.content, path);
+    const pageId = record.notionPageId;
+    const pushed = await this.journal.run(record.id, hash, () =>
+      this.pushUpdatePage(pageId, conversionResult.content, path),
+    );
     let bodyFingerprint = pushed.fingerprint;
 
     // 코드 · 참조 · 첨부가 본문을 고쳤으면 고친 뒤의 지문을 다시 받는다.
@@ -1020,19 +1022,21 @@ export class PagePusher {
         addedColumns = columnsAddedByMove(pagePropertiesOf(remote), schema);
       }
       if (!resumed) {
-        this.journal.begin(record.id, computeHash(content));
-        await this.notionClient.movePageToDataSource(
-          pageId,
-          source.id,
-          this.config.sync.rowMoveColumns,
+        await this.journal.run(record.id, computeHash(content), () =>
+          this.notionClient.movePageToDataSource(
+            pageId,
+            source.id,
+            this.config.sync.rowMoveColumns,
+          ),
         );
       }
       parentId = databaseId;
     } else {
       parentId = pageParentId!;
       if (!resumed) {
-        this.journal.begin(record.id, computeHash(content));
-        await this.notionClient.movePage(pageId, parentId);
+        await this.journal.run(record.id, computeHash(content), () =>
+          this.notionClient.movePage(pageId, parentId),
+        );
       }
     }
 
@@ -1497,8 +1501,10 @@ export class PagePusher {
         parentMode: "database",
         anchors: await this.anchorLookup(content, pageId),
       });
-      this.journal.begin(record.id, computeHash(content));
-      const pushed = await this.pushUpdatePage(pageId, conversionResult.content, path);
+      const converted = conversionResult;
+      const pushed = await this.journal.run(record.id, computeHash(content), () =>
+        this.pushUpdatePage(pageId, converted.content, path),
+      );
       bodyFingerprint = pushed.fingerprint;
       let touched = await this.fillDeferredBlocks(
         record.id,
