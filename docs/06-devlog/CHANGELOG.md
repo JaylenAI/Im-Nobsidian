@@ -10,6 +10,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **메타 DB(`sync.metaStore`, 기본 켬)** — 주석 · 접힌 콜아웃 · 표 정렬 · 한 줄 목록처럼 Notion 에 담기지 않는 표기를 동기화 루트 아래
+  「_im-nobsidian」 DB 에 두어, 다른 기기 · 볼트가 처음 받는 노트도 같은 꼴로 받는다(ADR-061 · 2026-12-04 감사 F4). 받으면 달라지는
+  노트만 적는다. 플러그인 설정 「다른 볼트에도 같은 꼴로 받기」
 - **`conversion.markdownVersion`**(`v2` 기본 · `v1`) — Notion Markdown API 의 새 형식(v2)으로 주고받는다(ADR-059). 받을 때 v1 모양으로,
   보낼 때 v2 로 옮겨 노트는 같다(코퍼스 35쌍 · CLI E2E). 북마크는 블록을 따로 읽지 않는다. 플러그인 설정 「Notion 마크다운 v2」
 - **status 그룹 보기 필터** — `group_equals` · `group_does_not_equal` 을 그룹의 옵션으로 펴서 `.base` 로 옮긴다(ADR-060)
@@ -32,11 +35,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (ADR-060). SDK `@notionhq/client` 5.34, Node 22.13+
 - **DB 행 조회** — 실을 속성을 말한다(`filter_properties`). 바뀐 것 찾기 · 이어 하기 · 완전성 점검은 제목만 실어 Notion 이 수식 · 롤업을
   계산하지 않는다
+- **루트 아래 DB 의 폴더** — 새 볼트는 Notion 의 자리 그대로 맨 위(`Tasks/`)에 받는다. 이미 `databases/` 에 받은 볼트는 그대로
+  둔다. 같은 이름의 페이지 폴더가 있으면 id 조각을 붙여 피한다(ADR-061 · Q4)
+- **DB 행의 `title:`** — 파일 이름이 제목과 꼭 같으면 적지 않는다(페이지와 같다). 볼트에서 만든 행에는 없던 키가 받은 볼트에만 생겼다
+  (F5). 이미 적어 둔 행은 그대로
 - **이름 없는 사람** — 사람 속성 · 만든 사람 · 사용자 멘션에 이메일을 적는다(`2026-12-01` 은 이름 자리에 null). push 는 이메일로도 찾는다
   `pnpm test` 는 한 번 돌고 끝난다(감시는 `test:watch`)
 
 ### Fixed
 
+- **v2 에서 `<details>` 되살리기** — 글자로 올라간 `<details>` 를 v2 가 escape 해 돌려줘 같은 볼트에서도 로컬 표기로 되살리지 못하던 것
 - **v2 에서 볼트의 인라인 수식** — 마크다운 v2 로 보내면 `$x^2$` 가 수식이 아니라 글자로 저장되던 것. v1 이 수식으로 읽는 것만 수식으로 둔다
 - **코드 뒤의 북마크** — 코드 속에 ``` 줄이 있는 코드 블록 뒤의 북마크가 「🔖 Bookmark」 로 Notion 블록을 가리키던 것. 코드 범위를 정한
   뒤에 북마크 · 사용자 멘션을 찾는다
