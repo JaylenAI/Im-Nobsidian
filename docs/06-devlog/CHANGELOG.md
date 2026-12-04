@@ -10,6 +10,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **무작위 시험**(`fast-check`) — 무작위 노트의 Notion 왕복 고정점 3가지와 두 볼트 + Notion 상태기계(엇갈린 편집 · sync 뒤 편집을 잃지
+  않고 모인다)를 `pnpm test` 에서 돌린다(ADR-065)
+
 - **Notion 보드 → Bases 칸반** — 보드를 카드가 아니라 칸반 보기로 받고, 수동 열 차례를 `groupOrder` 로 옮긴다(값 없는 열이 맨 앞 · ADR-064).
   Obsidian 1.15.1 에서 Notion 차례(가나다순이 아니라)로 보이는 것을 확인. **릴리스 때 플러그인 최소 Obsidian 버전을 1.14.0 으로**(`manifest.json` · `versions.json` 을 새 버전과 함께 — 버전 검사가 둘이 같기를 요구한다)
 - **`sync.rowMoveColumns`(`add` · `omit`)** — 행을 다른 DB 로 옮길 때 대상 DB 에 열을 더할지(Q6). 플러그인 설정 「행을 옮길 때 대상 DB 에 열
@@ -25,6 +28,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`advanced.notionPlan`**(`standard` · `business`) — 요금제의 분당 한도(180 · 600)의 95% 까지 몰아 보낸다. 플러그인 설정 「Notion 요금제」
 
 ### Changed
+
+- **콜아웃 · 토글 바로 뒤의 인용** — Notion 에서 콜아웃 다음 블록이 인용이면 콜아웃 본문으로 받던 것. 그 노트를 올리면 Notion 에서도 인용이
+  콜아웃에 들어갔다. 이제 빈 줄로 띄운 따로 된 인용으로 받는다(무작위 왕복 시험이 찾음 · ADR-065)
 
 - **새 볼트 첫 pull** — 블록 속 DB 의 주인을 워크스페이스 전부 오르지 않고, 훑을 페이지가 적으면 그 페이지의 블록을 내려가 찾는다(ADR-063).
   노트 · 행 9개 탐침의 새 볼트 첫 pull 약 62초 → 20.8초(요청 약 190 → 51)
