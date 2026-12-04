@@ -221,6 +221,21 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("행을 옮길 때 대상 DB 에 열 더하기")
+      .setDesc(
+        "행 노트를 다른 DB 폴더로 옮기면 Notion 이 옮긴 행의 속성 가운데 대상 DB 에 없는 것을 열로 더합니다(기본). " +
+          "끄면 열을 더하지 않습니다 — 그 값은 Notion 이 숨겨 두고 원래 DB 로 되돌리면 다시 보입니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue((settings.rowMoveColumns ?? DEFAULT_CONFIG.sync.rowMoveColumns) === "add")
+          .onChange(async (value) => {
+            settings.rowMoveColumns = value ? "add" : "omit";
+            await this.changeConnection();
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("동기화가 쓴 페이지의 알림")
       .setDesc(
         "보내지 않으면 동기화가 고친 페이지 · @멘션 · 사람 속성으로 Notion 이 사람들에게 알림을 보내지 않습니다 — 볼트를 " +

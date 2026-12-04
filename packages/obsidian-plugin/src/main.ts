@@ -100,6 +100,8 @@ export interface ImNobsidianSettings {
   createDatabases?: boolean;
   /** 로컬에만 있는 표기를 Notion 의 메타 DB 에 두어 다른 볼트도 같은 꼴로 받는다(`sync.metaStore`, ADR-061). 없으면 쓴다. */
   metaStore?: boolean;
+  /** 행을 다른 DB 로 옮길 때 대상 DB 에 열을 더하나(`sync.rowMoveColumns`, Q6). 없으면 더한다. */
+  rowMoveColumns?: Config["sync"]["rowMoveColumns"];
   /** 동기화가 쓴 페이지가 사람에게 알림을 보내나(`sync.notifications`). 없으면 보내지 않는다(silent). */
   notifications?: Config["sync"]["notifications"];
   /** 워크스페이스 요금제 — 60초 창마다 보낼 요청 수(`advanced.notionPlan`). 없으면 standard(Free · Plus). */

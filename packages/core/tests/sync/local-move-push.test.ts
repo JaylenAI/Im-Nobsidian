@@ -346,7 +346,7 @@ describe("로컬 이동 · 이름 변경 push (S-11)", () => {
 
     expect(result).toMatchObject({ moved: 1, failed: [] });
     expect(result.placementChanges).toEqual([{ path: "Tasks/page.md", becomes: "row" }]);
-    expect(notion.client.movePageToDataSource).toHaveBeenCalledWith(page.id, DB_ID);
+    expect(notion.client.movePageToDataSource).toHaveBeenCalledWith(page.id, DB_ID, "add");
     expect(notion.client.movePage).not.toHaveBeenCalled();
     const record = db.getByPath("Tasks/page.md")!;
     expect(record).toMatchObject({
@@ -385,7 +385,7 @@ describe("로컬 이동 · 이름 변경 push (S-11)", () => {
 
     expect(result).toMatchObject({ moved: 1, failed: [] });
     expect(result.placementChanges).toEqual(dry.placementChanges);
-    expect(notion.client.movePageToDataSource).toHaveBeenCalledWith(row.id, OTHER_DB_ID);
+    expect(notion.client.movePageToDataSource).toHaveBeenCalledWith(row.id, OTHER_DB_ID, "add");
     expect(db.getByPath("Other/Row.md")).toMatchObject({
       notionPageId: row.id,
       notionParentId: OTHER_DB_ID,
@@ -394,6 +394,35 @@ describe("로컬 이동 · 이름 변경 push (S-11)", () => {
     const pending = db.getMeta(PENDING_DATABASES_META_KEY)!;
     expect(pending).toContain(DB_ID.replace(/-/g, ""));
     expect(pending).toContain(OTHER_DB_ID.replace(/-/g, ""));
+  });
+
+  it("rowMoveColumns: omit 이면 대상 DB 에 열을 더하지 않게 옮기고 더할 열을 알리지 않는다(Q6)", async () => {
+    orchestrator = new SyncOrchestrator(
+      createConfig({
+        sync: { ...DEFAULT_CONFIG.sync, rowMoveColumns: "omit" },
+        advanced: { ...DEFAULT_CONFIG.advanced, retryWaitMs: 0 },
+      }),
+      db,
+      notion.client as never,
+      vault.fs(),
+    );
+    await seed({});
+    const row = seedRow("Tasks/Row.md", "Row");
+    row.properties.status = { type: "select", select: { name: "todo" } };
+    useDatabases({
+      [DB_ID]: TASKS_SCHEMA,
+      [OTHER_DB_ID]: { Name: { id: "title", type: "title" } },
+    });
+
+    vault.rename("Tasks/Row.md", "Other/Row.md");
+    const dry = await orchestrator.push({ dryRun: true });
+    expect(dry.placementChanges).toEqual([{ path: "Other/Row.md", becomes: "row" }]);
+
+    const result = await orchestrator.push();
+
+    expect(result).toMatchObject({ moved: 1, failed: [] });
+    expect(result.placementChanges).toEqual([{ path: "Other/Row.md", becomes: "row" }]);
+    expect(notion.client.movePageToDataSource).toHaveBeenCalledWith(row.id, OTHER_DB_ID, "omit");
   });
 
   it("받지 않은 Notion 편집이 있으면 행 · 페이지로 바꾸지 않는다 — 다시 보내면 그 편집을 덮는다", async () => {

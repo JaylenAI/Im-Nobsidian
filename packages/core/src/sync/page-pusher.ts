@@ -802,7 +802,7 @@ export class PagePusher {
       const placement = this.placementChangeOf(record, change.path, lookup);
       if (!placement) continue;
       let addedColumns: string[] = [];
-      if (placement.databaseId && record.fileType === "db-row") {
+      if (placement.databaseId && record.fileType === "db-row" && this.addsMovedColumns()) {
         try {
           const meta = await this.notionClient.getDatabaseMeta(placement.databaseId);
           const source = meta.dataSources[0];
@@ -1012,7 +1012,7 @@ export class PagePusher {
       // 새 행과 같은 data source — 데이터 소스가 여럿이면 첫 소스(rowSourceFor).
       const source = meta.dataSources[0];
       if (!source) throw new Error(`DB 의 data source 를 읽지 못해 옮기지 않음: ${path}`);
-      if (sourceDatabaseId) {
+      if (sourceDatabaseId && this.addsMovedColumns()) {
         const schema = await this.notionClient.getDatabaseSchema(
           databaseId,
           source.properties ? { ...meta, properties: source.properties } : meta,
@@ -1021,7 +1021,11 @@ export class PagePusher {
       }
       if (!resumed) {
         this.journal.begin(record.id, computeHash(content));
-        await this.notionClient.movePageToDataSource(pageId, source.id);
+        await this.notionClient.movePageToDataSource(
+          pageId,
+          source.id,
+          this.config.sync.rowMoveColumns,
+        );
       }
       parentId = databaseId;
     } else {
@@ -1792,6 +1796,11 @@ export class PagePusher {
         }`,
       );
     }
+  }
+
+  /** 행을 옮기면 대상 DB 에 열이 더해지나(`sync.rowMoveColumns`) — 더해지면 그 열을 알린다. */
+  private addsMovedColumns(): boolean {
+    return this.config.sync.rowMoveColumns !== "omit";
   }
 
   /**

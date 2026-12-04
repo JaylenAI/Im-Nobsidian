@@ -1236,6 +1236,7 @@ describe("ImNobsidianPlugin", () => {
         syncFiles: true,
         createDatabases: true,
         metaStore: true,
+        rowMoveColumns: "add",
         notifications: "silent",
       });
       expect(built().conversion).toMatchObject({
@@ -1256,6 +1257,7 @@ describe("ImNobsidianPlugin", () => {
         syncFiles: false,
         createDatabases: false,
         metaStore: false,
+        rowMoveColumns: "omit",
         notifications: "default",
         databaseId: "https://www.notion.so/team/Tasks-35a13b18d38280cf9057e37e6e473e41?v=1",
         databases: [
@@ -1274,6 +1276,7 @@ describe("ImNobsidianPlugin", () => {
         syncFiles: false,
         createDatabases: false,
         metaStore: false,
+        rowMoveColumns: "omit",
         notifications: "default",
       });
       expect(built().conversion).toMatchObject({

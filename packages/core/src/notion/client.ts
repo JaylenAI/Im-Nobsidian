@@ -883,11 +883,20 @@ export class NotionClient {
     );
   }
 
-  async movePageToDataSource(pageId: string, dataSourceId: string): Promise<void> {
+  /**
+   * 페이지 · 행을 DB 의 행으로 옮긴다. `missingProperties` 가 `omit` 이면 대상 DB 에 없는 속성의 열을 더하지 않는다 —
+   * 값은 Notion 이 숨겨 두고 원래 DB 로 되돌리면 다시 보인다(2026-12-04 실측). 기본(`add`)은 보내지 않는다(Notion 기본).
+   */
+  async movePageToDataSource(
+    pageId: string,
+    dataSourceId: string,
+    missingProperties: "add" | "omit" = "add",
+  ): Promise<void> {
     await this.withRateLimit(() =>
       this.client.pages.move({
         page_id: pageId,
         parent: { type: "data_source_id", data_source_id: dataSourceId },
+        ...(missingProperties === "omit" ? { missing_properties: "omit" as const } : {}),
       }),
     );
   }
