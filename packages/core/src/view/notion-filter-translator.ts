@@ -277,6 +277,9 @@ function translateSelect(
  * 실제 데이터가 그랬다 — 옵션은 '시작 전/진행 중/보류' 인데 필터는 `["To-do","In progress"]`.
  * 그룹명을 그대로 비교식에 넣으면 **아무 행도 안 걸리는** 조용히 빈 뷰가 된다.
  * 그래서 그룹명이면 소속 옵션명으로 전개한 뒤 비교한다.
+ *
+ * Notion-Version `2026-12-01` 의 보기는 그룹을 `group_equals` · `group_does_not_equal` 로 낸다 — 이름은 그룹으로만
+ * 찾는다(같은 이름의 옵션이 있어도).
  */
 function translateStatus(
   ref: string,
@@ -288,15 +291,17 @@ function translateStatus(
   const empt = translateEmptinessOnly(ref, cond);
   if (empt) return empt;
 
-  const [op, value] = firstEntry(cond);
+  const [rawOp, value] = firstEntry(cond);
   const raw = toStringList(value);
-  if (raw === null) return unsupported(ctx, `${label}: '${op}' 값 형태를 해석하지 못함`);
+  if (raw === null) return unsupported(ctx, `${label}: '${rawOp}' 값 형태를 해석하지 못함`);
+  const groupOnly = rawOp in STATUS_GROUP_OPS;
+  const op = STATUS_GROUP_OPS[rawOp] ?? rawOp;
 
   const prop = ctx.schema[propName];
   const optionNames = new Set((prop?.options ?? []).map((o) => o.name));
   const expanded: string[] = [];
   for (const name of raw) {
-    if (optionNames.has(name)) {
+    if (!groupOnly && optionNames.has(name)) {
       expanded.push(name);
       continue;
     }
@@ -316,6 +321,12 @@ function translateStatus(
 
   return equalityOverNames(ref, op, dedupe(expanded), ctx, label);
 }
+
+/** status 그룹 연산자 → 그룹을 옵션으로 편 뒤 쓸 연산자. */
+const STATUS_GROUP_OPS: Readonly<Record<string, string>> = {
+  group_equals: "equals",
+  group_does_not_equal: "does_not_equal",
+};
 
 /** status 그룹 → 소속 옵션명. option id 를 스키마에서 못 찾으면 null(전개 실패). */
 function expandGroup(group: BaseStatusGroup, prop: BasePropertySchema): string[] | null {

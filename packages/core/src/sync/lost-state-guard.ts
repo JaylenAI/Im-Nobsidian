@@ -125,7 +125,13 @@ class RemoteTree {
 
   private async rows(databaseId: string): Promise<Map<string, RemoteNode>> {
     const rows = new Map<string, RemoteNode>();
-    for (const page of await this.notionClient.queryAllDatabasePages(databaseId)) {
+    const pages = await this.notionClient.queryAllDatabasePages(
+      databaseId,
+      undefined,
+      undefined,
+      "title",
+    );
+    for (const page of pages) {
       rows.set(sanitizeFileName(this.notionClient.extractTitle(page)), {
         id: page.id,
         kind: "page",

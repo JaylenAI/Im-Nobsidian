@@ -10,8 +10,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **`conversion.markdownVersion`**(`v1` · `v2`) — Notion Markdown API 의 새 형식(v2)으로 주고받는다(ADR-059). 받을 때 v1 모양으로, 보낼 때
-  v2 로 옮겨 노트는 같다(코퍼스 35쌍 · CLI E2E). 북마크는 블록을 따로 읽지 않는다. 플러그인 설정 「Notion 마크다운 v2」
+- **`conversion.markdownVersion`**(`v2` 기본 · `v1`) — Notion Markdown API 의 새 형식(v2)으로 주고받는다(ADR-059). 받을 때 v1 모양으로,
+  보낼 때 v2 로 옮겨 노트는 같다(코퍼스 35쌍 · CLI E2E). 북마크는 블록을 따로 읽지 않는다. 플러그인 설정 「Notion 마크다운 v2」
+- **status 그룹 보기 필터** — `group_equals` · `group_does_not_equal` 을 그룹의 옵션으로 펴서 `.base` 로 옮긴다(ADR-060)
 - **Notion 휴지통 알림** — `sync.deleteSync` 가 꺼져 있어도 Notion 휴지통에 든 노트를 pull · sync · status · `--json`(`remoteTrashed`) ·
   플러그인 알림에 싣는다. 예전에는 「최신」 이라 했다가 그 노트를 고쳐 push 할 때서야 실패했다
 - **`advanced.notionPlan`**(`standard` · `business`) — 요금제의 분당 한도(180 · 600)의 95% 까지 몰아 보낸다. 플러그인 설정 「Notion 요금제」
@@ -27,7 +28,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **블록 → 페이지 표** — 실행을 넘어 둔다. 주기 전체 대조가 블록 부모를 처음부터 묻지 않는다. 모르는 블록은 6개씩 한꺼번에 묻는다
 - **첫 push 의 차례** — 새 노트는 위키링크가 가리키는 새 노트부터 만든다. 뒤에 만든 노트로 가는 링크 때문에 노트를 한 번 더 보내던 것이
   고리에 든 것만 남는다(150개: 136 → 6)
-- **Notion-Version 고정** — `2025-09-03` 을 코드 상수로 보낸다(SDK 기본값에 맡기지 않는다). SDK `@notionhq/client` 5.34, Node 22.13+.
+- **Notion-Version `2026-12-01`** — 코드 상수로 보낸다(SDK 기본값에 맡기지 않는다). `markdownVersion: "v1"` 이면 v1 을 받는 `2025-09-03`
+  (ADR-060). SDK `@notionhq/client` 5.34, Node 22.13+
+- **DB 행 조회** — 실을 속성을 말한다(`filter_properties`). 바뀐 것 찾기 · 이어 하기 · 완전성 점검은 제목만 실어 Notion 이 수식 · 롤업을
+  계산하지 않는다
+- **이름 없는 사람** — 사람 속성 · 만든 사람 · 사용자 멘션에 이메일을 적는다(`2026-12-01` 은 이름 자리에 null). push 는 이메일로도 찾는다
   `pnpm test` 는 한 번 돌고 끝난다(감시는 `test:watch`)
 
 ### Fixed

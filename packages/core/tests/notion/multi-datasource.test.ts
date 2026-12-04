@@ -42,6 +42,10 @@ describe("다중 data source 무손실 (I4)", () => {
     // rateLimitIntervalMs:0 으로 테스트 지연 제거, maxRetries:0 으로 즉시 전파.
     client = new NotionClient({ token: "offline-test", rateLimitIntervalMs: 0, maxRetries: 0 });
     internal = client.getInternalClient() as unknown as typeof internal;
+    // 행에 모든 속성을 실으려면 소스의 스키마가 있어야 한다(Notion-Version 2026-12-01 은 말하지 않으면 제목만).
+    vi.spyOn(internal.dataSources, "retrieve").mockResolvedValue({
+      properties: { 이름: { id: "title", type: "title" }, 상태: { id: "st%3F", type: "status" } },
+    } as never);
   });
 
   it("queryAllDatabasePages 는 전 data source 의 행을 빠짐없이 합친다", async () => {
@@ -161,10 +165,16 @@ describe("행 조회 — 하위 data source 는 행이 아니다", () => {
     });
     const internal = client.getInternalClient() as unknown as {
       databases: { retrieve: (args: unknown) => Promise<unknown> };
-      dataSources: { query: (args: unknown) => Promise<unknown> };
+      dataSources: {
+        query: (args: unknown) => Promise<unknown>;
+        retrieve: (args: unknown) => Promise<unknown>;
+      };
     };
     vi.spyOn(internal.databases, "retrieve").mockResolvedValue({
       data_sources: [{ id: "ds-A" }],
+    } as never);
+    vi.spyOn(internal.dataSources, "retrieve").mockResolvedValue({
+      properties: { 이름: { id: "title", type: "title" }, 상태: { id: "st%3F", type: "status" } },
     } as never);
     vi.spyOn(internal.dataSources, "query").mockResolvedValue({
       results: [

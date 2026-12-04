@@ -33,7 +33,7 @@
   },
   "conversion": {
     "preferMarkdownApi": true, // Notion Markdown API 사용 (권장)
-    "markdownVersion": "v1", // "v1" | "v2" — Markdown API 의 판(ADR-059)
+    "markdownVersion": "v2", // "v2" | "v1" — Markdown API 의 판 · Notion-Version(ADR-059 · 060)
     "imageDownload": "immediate", // "immediate" | "skip" ("lazy" 는 "skip" 과 같다)
     // "timeZone": "Asia/Seoul", // DB 날짜시각의 시간대 — 없으면 이 컴퓨터의 시간대
   },
@@ -265,9 +265,12 @@ Pull 시 이미지가 저장될 폴더명. 볼트 루트 기준 상대 경로입
 
 ### markdownVersion
 
-Markdown API 의 판 — `"v1"`(기본값) · `"v2"`. Notion 은 v1 을 퇴역시키는 중이고, Notion-Version `2026-12-01` 은 v1 을 받지 않습니다.
+Markdown API 의 판 — `"v2"`(기본값) · `"v1"`. 판이 Notion-Version 도 정합니다: `v2` 는 `2026-12-01`, `v1` 은 v1 을 받는 마지막 판
+`2025-09-03`(ADR-060). Notion 은 v1 을 퇴역시키는 중이라 `v1` 은 v2 가 맞지 않을 때 되돌리는 자리입니다.
 v2 는 받을 때 v1 모양으로 옮기고 보낼 때 다시 v2 로 옮기므로(ADR-059) 노트는 어느 쪽이든 같게 받고 보냅니다. v2 에서는 북마크의 주소 ·
 캡션이 마크다운에 함께 와서 북마크를 블록으로 따로 읽지 않습니다. 플러그인은 설정의 「Notion 마크다운 v2」 입니다.
+
+`2026-12-01` 에서 DB 의 `pullFilter` 에 status 그룹(`To-do` 처럼)을 `equals` 로 적었으면 Notion 이 거절합니다 — `group_equals` 로 적습니다.
 
 ### imageDownload
 

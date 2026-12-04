@@ -44,7 +44,7 @@ import { iconValueOf } from "./decoration-values.js";
 import { propertyDefinitionOf } from "../view/property-definition.js";
 import {
   DATA_SOURCE_QUERY_INTERVAL_MS,
-  NOTION_API_VERSION,
+  NOTION_API_VERSIONS,
   NOTION_RATE_WINDOW_MS,
   PARALLEL_READS,
   requestBudgetPerWindow,
@@ -271,6 +271,38 @@ function parentDatabaseIdOf(page: { readonly parent?: unknown }): string | null 
   return parent.database_id ?? null;
 }
 
+/** 사람의 이메일 — 통합이 이메일을 읽을 수 있을 때만 있다. */
+function emailOf(user: unknown): string | undefined {
+  const email = (user as { person?: { email?: unknown } }).person?.email;
+  return typeof email === "string" && email !== "" ? email : undefined;
+}
+
+/**
+ * 사람을 보일 글 — 이름, 없으면 이메일. Notion-Version `2026-12-01` 부터 이름 없는 사람의 `name` 은 null 이다(그 전에는
+ * 이메일이나 「Anonymous」 를 실었다).
+ */
+function displayNameOf(user: { name?: string | null }): string | null {
+  return user.name || emailOf(user) || null;
+}
+
+/** 행 조회에 실을 속성 — {@link NotionClient.queryAllDatabasePages}. */
+export type RowProperties = "all" | "title" | readonly string[];
+
+/** Notion 에서 만든 data source 의 제목 속성 id. */
+const TITLE_PROPERTY_ID = "title";
+
+/** 스키마(이름 → 정의)에서 고른 속성 id — 제목은 늘 싣는다. 스키마가 비었으면 제목 id 를 `title` 로 본다. */
+function idsOf(schema: Readonly<Record<string, unknown>>, properties: RowProperties): string[] {
+  const defs = Object.values(schema) as Array<{ id?: unknown; type?: unknown } | null>;
+  const idOf = (def: { id?: unknown } | null) =>
+    typeof def?.id === "string" && def.id !== "" ? def.id : undefined;
+  const all = defs.map(idOf).filter((id): id is string => id !== undefined);
+  if (properties === "all" && all.length > 0) return all;
+  const title = idOf(defs.find((def) => def?.type === "title") ?? null) ?? TITLE_PROPERTY_ID;
+  const extra = properties === "all" || properties === "title" ? [] : properties;
+  return [...new Set([title, ...extra])];
+}
+
 /** 행을 조회할 data source — 없으면(레거시 · 단일) DB id 하나로 폴백해 늘 1개 이상. */
 function dataSourcesToQuery(
   meta: Pick<DatabaseMeta, "databaseId" | "dataSources">,
@@ -352,11 +384,12 @@ export class NotionClient {
   constructor(options: NotionClientOptions) {
     // 빠진 값은 설정 기본값 한 벌(DEFAULT_CONFIG)에서 읽는다 — `init` 처럼 토큰만으로 만드는 경로도 같은 값.
     const defaults = DEFAULT_CONFIG.advanced;
+    const markdownVersion = options.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion;
     this.client = new SdkClient(
       {
         auth: options.token,
-        // 판은 SDK 기본값에 맡기지 않는다 — constants/notion-api.ts.
-        notionVersion: NOTION_API_VERSION,
+        // 판은 SDK 기본값에 맡기지 않는다 — Markdown 판이 정한다(constants/notion-api.ts).
+        notionVersion: NOTION_API_VERSIONS[markdownVersion],
         timeoutMs: options.timeoutMs ?? defaults.timeoutMs,
         logLevel: LogLevel.ERROR,
         // 재시도는 withRateLimit 한 곳에서만 한다. SDK 5.x 는 기본으로 429·529 를 2회
@@ -382,7 +415,7 @@ export class NotionClient {
     this.markdownCompletionMaxBlocks =
       options.markdownCompletionMaxBlocks ?? defaults.markdownCompletionMaxBlocks;
     this.propertyMapper = new PropertyMapper({ timeZone: options.timeZone });
-    this.markdownVersion = options.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion;
+    this.markdownVersion = markdownVersion;
   }
 
   /** config.advanced 의 운영 튜닝값으로 클라이언트를 생성한다 (매직넘버 단일 진실원). */
@@ -440,7 +473,7 @@ export class NotionClient {
       if (!this.userNames.has(id)) {
         try {
           const user = await this.withRateLimit(() => this.client.users.retrieve({ user_id: id }));
-          this.userNames.set(id, user.name ?? null);
+          this.userNames.set(id, displayNameOf(user));
         } catch (error) {
           getLogger().warn(
             `[Im-Nobsidian] 사용자 이름을 읽지 못함 (${id}): ${
@@ -457,8 +490,8 @@ export class NotionClient {
   }
 
   /** 워크스페이스 사용자 전부(사람 · 봇) — 손님은 API 가 돌려주지 않는다. */
-  async listUsers(): Promise<Array<{ id: string; name?: string | null }>> {
-    const users: Array<{ id: string; name?: string | null }> = [];
+  async listUsers(): Promise<Array<{ id: string; name?: string | null; email?: string }>> {
+    const users: Array<{ id: string; name?: string | null; email?: string }> = [];
     let cursor: string | undefined;
     do {
       const page = await this.withRateLimit(() =>
@@ -467,7 +500,10 @@ export class NotionClient {
           ...(cursor ? { start_cursor: cursor } : {}),
         }),
       );
-      for (const user of page.results) users.push({ id: user.id, name: user.name ?? null });
+      for (const user of page.results) {
+        const email = emailOf(user);
+        users.push({ id: user.id, name: user.name ?? null, ...(email ? { email } : {}) });
+      }
       cursor = page.has_more ? (page.next_cursor ?? undefined) : undefined;
     } while (cursor);
     return users;
@@ -1088,12 +1124,22 @@ export class NotionClient {
   /** 특정 data source 1개를 직접 쿼리한다(저수준). 다중 data source 순회의 빌딩블록. */
   private async queryDataSource(
     dataSourceId: string,
-    options?: { startCursor?: string; pageSize?: number; filter?: unknown; sorts?: unknown },
+    options?: {
+      startCursor?: string;
+      pageSize?: number;
+      filter?: unknown;
+      sorts?: unknown;
+      /** 받을 속성 id — 없으면 판의 기본(2026-12-01 은 제목만). */
+      filterProperties?: readonly string[];
+    },
   ): Promise<{ results: PageObjectResponse[]; nextCursor: string | null; incomplete: boolean }> {
     const response = await this.withRateLimit(
       () =>
         this.client.dataSources.query({
           data_source_id: dataSourceId,
+          ...(options?.filterProperties
+            ? { filter_properties: [...options.filterProperties] }
+            : {}),
           start_cursor: options?.startCursor,
           page_size: options?.pageSize ?? this.defaultPageSize,
           filter: options?.filter as never,
@@ -1121,7 +1167,8 @@ export class NotionClient {
    */
   private async queryAllRowsOf(
     dataSourceId: string,
-    filter?: unknown,
+    filter: unknown,
+    filterProperties: readonly string[],
   ): Promise<PageObjectResponse[]> {
     const rows: PageObjectResponse[] = [];
     let cursor: string | undefined;
@@ -1130,8 +1177,11 @@ export class NotionClient {
         startCursor: cursor,
         pageSize: this.defaultPageSize,
         filter,
+        filterProperties,
       });
-      if (response.incomplete) return this.queryRowsByCreatedTime(dataSourceId, filter);
+      if (response.incomplete) {
+        return this.queryRowsByCreatedTime(dataSourceId, filter, filterProperties);
+      }
       rows.push(...response.results);
       cursor = response.nextCursor ?? undefined;
     } while (cursor);
@@ -1141,6 +1191,7 @@ export class NotionClient {
   private async queryRowsByCreatedTime(
     dataSourceId: string,
     filter: unknown,
+    filterProperties: readonly string[],
   ): Promise<PageObjectResponse[]> {
     const rows: PageObjectResponse[] = [];
     const seen = new Set<string>();
@@ -1159,6 +1210,7 @@ export class NotionClient {
           pageSize: this.defaultPageSize,
           filter: windowed,
           sorts: [{ timestamp: "created_time", direction: "ascending" }],
+          filterProperties,
         });
         for (const row of response.results) {
           last = row.created_time;
@@ -1201,11 +1253,15 @@ export class NotionClient {
    * "소스별 탭 구분이 한 폴더로 병합"되는 점을 비침묵으로 알린다.
    *
    * @param from 이미 받은 이 DB — 주면 data source 목록을 다시 받지 않는다.
+   * @param properties 행에 실을 속성. `"title"` 은 제목만 — 행을 찾기만 하는 곳은 이것으로 Notion 이 수식 · 롤업 ·
+   *   관계를 계산하지 않게 한다. `"all"` 은 모든 속성(Notion-Version 2026-12-01 은 말하지 않으면 제목만 준다).
+   *   목록은 그 속성 id 와 제목.
    */
   async queryAllDatabasePages(
     databaseId: string,
     filter?: unknown,
     from?: DatabaseMeta,
+    properties: RowProperties = "all",
   ): Promise<PageObjectResponse[]> {
     const metas =
       from && notionIdsEqual(from.databaseId, databaseId)
@@ -1220,8 +1276,20 @@ export class NotionClient {
 
     const all: PageObjectResponse[] = [];
     const seen = new Set<string>();
+    const known = from && notionIdsEqual(from.databaseId, databaseId) ? from : undefined;
     for (const meta of metas) {
-      for (const page of await this.queryAllRowsOf(meta.id, filter)) {
+      const picked = await this.rowPropertyIds(meta.id, properties, known);
+      let rows: PageObjectResponse[];
+      try {
+        rows = await this.queryAllRowsOf(meta.id, filter, picked);
+      } catch (error) {
+        // 동기화 소스는 제목 id 가 `title` 이 아니다 — 스키마를 모르고 그 id 를 보냈으면 스키마에서 다시 고른다.
+        if (!isNotionValidationError(error) || known || properties === "all") throw error;
+        const schema = await this.getDataSourceProperties(meta.id);
+        const ids = idsOf(schema, properties);
+        rows = await this.queryAllRowsOf(meta.id, filter, ids);
+      }
+      for (const page of rows) {
         const key = normalizeNotionId(page.id);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -1230,6 +1298,24 @@ export class NotionClient {
     }
 
     return all;
+  }
+
+  /**
+   * 행 조회에 실을 속성 id. `"all"` 은 그 data source 의 스키마에서 — 받아 둔 것이 없으면 한 번 받는다. 제목의 id 는
+   * Notion 에서 만든 소스는 `title` 이고 동기화 소스는 다르지만, 스키마에 그 id 가 그대로 있다.
+   */
+  private async rowPropertyIds(
+    dataSourceId: string,
+    properties: RowProperties,
+    known: DatabaseMeta | undefined,
+  ): Promise<readonly string[]> {
+    // data source 가 없는 옛 DB 는 DB 의 속성이 그 행의 스키마다.
+    const schema =
+      known && known.dataSources.length === 0
+        ? known.properties
+        : known?.dataSources.find((ds) => notionIdsEqual(ds.id, dataSourceId))?.properties;
+    if (properties !== "all") return schema ? idsOf(schema, properties) : idsOf({}, properties);
+    return idsOf(schema ?? (await this.getDataSourceProperties(dataSourceId)), "all");
   }
 
   /** database 의 1차 data source id(없으면 databaseId 폴백). 단일 소스 경로 호환용. */

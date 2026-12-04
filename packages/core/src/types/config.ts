@@ -58,7 +58,7 @@ const DEFAULTS = {
   },
   conversion: {
     preferMarkdownApi: true,
-    markdownVersion: "v1" as MarkdownVersion,
+    markdownVersion: "v2" as MarkdownVersion,
     imageDownload: "immediate" as const,
   },
   advanced: {
