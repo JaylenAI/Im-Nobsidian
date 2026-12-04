@@ -127,3 +127,11 @@ export function meetingNotesText(note: string): string {
 function meetingNotesTag(indent: string, url: string): string {
   return `${indent}<meeting-notes readOnlyViewMeetingNoteUrl="${url}">\n${indent}</meeting-notes>`;
 }
+
+/**
+ * 회의록 콜아웃을 자리 글자 하나로 — 콜아웃 밖이 같은지 견줄 때 쓴다(두 볼트 판정기, `audit/vault-judge`). 콜아웃 안의 글은
+ * 보내지 않아(API 한계) 볼트마다 다를 수 있다.
+ */
+export function withoutMeetingNotes(note: string): string {
+  return note.replace(OBSIDIAN_MEETING_RE, "\u0000");
+}
