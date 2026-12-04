@@ -1235,6 +1235,7 @@ describe("ImNobsidianPlugin", () => {
         fullReconcileInterval: 3600,
         syncFiles: true,
         createDatabases: true,
+        metaStore: true,
         notifications: "silent",
       });
       expect(built().conversion).toMatchObject({
@@ -1254,6 +1255,7 @@ describe("ImNobsidianPlugin", () => {
         markdownVersion: "v2",
         syncFiles: false,
         createDatabases: false,
+        metaStore: false,
         notifications: "default",
         databaseId: "https://www.notion.so/team/Tasks-35a13b18d38280cf9057e37e6e473e41?v=1",
         databases: [
@@ -1271,6 +1273,7 @@ describe("ImNobsidianPlugin", () => {
         fullReconcileInterval: 0,
         syncFiles: false,
         createDatabases: false,
+        metaStore: false,
         notifications: "default",
       });
       expect(built().conversion).toMatchObject({

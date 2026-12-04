@@ -59,6 +59,7 @@ import { applyRemoteDeletion, type RemoteDeletionOutcome } from "./remote-deleti
 import type { RemoteDetector } from "./remote-detector.js";
 import type { RemoteDriftChecker } from "./remote-drift.js";
 import { remoteBodyFingerprint } from "./remote-observation.js";
+import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import type { RunObservation } from "./run-observation.js";
 import { readLocalNote, type VaultFS } from "./vault-fs.js";
 import {
@@ -158,6 +159,8 @@ export class PagePuller {
     private readonly detector: RemoteDetector,
     private readonly discovery: DatabaseDiscovery,
     private readonly fileHandler: FileHandler,
+    /** 메타 DB(ADR-061) — 없으면 받기 직전의 로컬 노트로만 로컬 표기를 되살린다. */
+    private readonly metaStore?: NotionMetaStore,
   ) {}
 
   /**
@@ -172,6 +175,28 @@ export class PagePuller {
     this._pullFileCount = 0;
     this.vacatedFolders.clear();
     this.unlinkedVault = !this.stateDb.getAll().some((record) => record.notionPageId !== null);
+    this.metaStore?.startRun();
+  }
+
+  /**
+   * 로컬 표기를 되살릴 노트 — 로컬 노트가 없거나 마지막 동기화 뒤 고치지 않았으면 메타 DB 의 노트(ADR-061). 다른 볼트가
+   * 올린 주석 · 콜아웃 접힘 · 표 정렬이 이 볼트에도 온다. 로컬에서 고친 노트는 로컬 노트로 — 고친 것을 덮지 않는다.
+   */
+  private async formSource(
+    pageId: string,
+    local: string | undefined,
+    record: SyncRecord | null,
+  ): Promise<{ content: string | undefined; markers: PreserveMarker[] }> {
+    const own = record === null ? [] : this.stateDb.getPreserveMarkers(record.obsidianPath);
+    const meta = await formSourceOf(
+      this.metaStore,
+      pageId,
+      local,
+      record?.contentHash ?? null,
+      computeHash,
+    );
+    if (meta) return { content: meta.note, markers: meta.markers };
+    return { content: local, markers: own };
   }
 
   /**
@@ -457,7 +482,7 @@ export class PagePuller {
         downloadMedia: true,
         ...(local !== undefined
           ? { local: { content: local, markers: [] }, adoptLocalMedia: true }
-          : {}),
+          : { local: await this.formSource(pageId, undefined, null) }),
       });
 
     // 부모 해소는 파일 기록 전에 끝낸다. parent 가 block 일 때 resolveBlockToPageId 가
@@ -940,10 +965,7 @@ export class PagePuller {
       title,
       titleFollowsName: this.titleFollowsName(record, title),
       downloadMedia,
-      local: {
-        content: local,
-        markers: this.stateDb.getPreserveMarkers(record.obsidianPath),
-      },
+      local: await this.formSource(pageId, local, record),
     });
     return {
       content,

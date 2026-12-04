@@ -1824,6 +1824,24 @@ export class NotionClient {
     return results;
   }
 
+  /**
+   * 페이지 바로 아래의 DB 가운데 제목이 `title` 인 것 — 없으면 null. 메타 DB 를 찾는다(ADR-061). 검색은 방금 만든 DB 를
+   * 몇 분 동안 내놓지 않아(색인 지연) 다른 볼트가 찾지 못했다 — 부모의 블록을 읽는다.
+   */
+  async findChildDatabase(
+    parentPageId: string,
+    title: string,
+  ): Promise<{ databaseId: string; dataSourceId: string } | null> {
+    const children = await this.fetchAllChildren(parentPageId);
+    for (const block of children) {
+      if (block.type !== "child_database" || block.child_database.title !== title) continue;
+      const meta = await this.getDatabaseMeta(block.id);
+      const dataSourceId = meta.dataSources[0]?.id;
+      if (dataSourceId && !meta.inTrash) return { databaseId: block.id, dataSourceId };
+    }
+    return null;
+  }
+
   async getChildPages(parentId: string): Promise<PageObjectResponse[]> {
     const blocks = await this.fetchAllChildrenDeep(parentId);
     const childPageBlocks = blocks.filter((b) => b.type === "child_page");

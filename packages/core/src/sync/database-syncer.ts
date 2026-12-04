@@ -41,6 +41,7 @@ import {
   remotePresence,
 } from "./remote-deletion.js";
 import { diffRowProperties } from "./row-properties.js";
+import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import { extractAliases, noteTitle, retitledInNotion } from "./note-title.js";
 import { createdDatabaseTitle } from "./database-creator.js";
 import { computeHash } from "../utils/hash.js";
@@ -259,6 +260,13 @@ export class DatabaseSyncer {
   readonly baseFileInfo: DbBaseFiles;
   /** DB 마다 지난 pull 이 본 속성 — Notion 에서 바꾼 속성 이름을 행 노트에 옮기는 근거(ADR-045). */
   private readonly schemaLedger: SchemaLedger;
+
+  /** 메타 DB(ADR-061) — 다른 볼트가 올린 행의 로컬 표기. */
+  private metaStore: NotionMetaStore | undefined;
+
+  useMetaStore(store: NotionMetaStore): void {
+    this.metaStore = store;
+  }
 
   private get decorations(): PageDecorations {
     return (this.decorationsCache ??= new PageDecorations(this.notionClient, this.imageHandler));
@@ -1723,7 +1731,22 @@ export class DatabaseSyncer {
 
     const rawProperties = (page as unknown as { properties: Record<string, unknown> }).properties;
     const properties = this.propertyMapper.fromNotionProperties(rawProperties);
-    properties.title = title;
+    const localContent = await readLocalNote(this.vaultFs, options?.localPath ?? filePath);
+    // 로컬 표기를 되살릴 노트 — 로컬 노트가 없거나 마지막 동기화 뒤 고치지 않았으면 다른 볼트가 올린 노트(ADR-061).
+    const meta = await formSourceOf(
+      this.metaStore,
+      page.id,
+      localContent,
+      this.stateDb.getByNotionId(page.id)?.contentHash ?? null,
+      computeHash,
+    );
+    const formLocal = meta?.note ?? localContent;
+    // 파일 이름이 제목을 따르면 `title:` 을 적지 않는다 — 페이지와 같다(D2). 볼트에서 만든 행에는 이 키가 없어, 받은 볼트에만
+    // 생겼다(2026-12-04 감사 F5). push 는 키가 없으면 파일 이름을 제목으로 쓴다(`noteTitle`) — 그 이름이 제목과 꼭 같을 때만 뺀다.
+    // 이미 적어 둔 노트는 그대로 둔다.
+    if (wikilinkTitleFromPath(filePath) !== title || hasTitleKey(formLocal)) {
+      properties.title = title;
+    }
 
     if (downloadMedia) {
       await this.localizeFileProperties(rawProperties, properties, safeName);
@@ -1738,7 +1761,6 @@ export class DatabaseSyncer {
     const bodyFingerprint = remoteBodyFingerprint(mdResult.markdown);
     // 압축형 판정은 원시 export 기준(D1) — enhanced 변환 후에는 판정 불가
     const exportCompact = isCompactExport(mdResult.markdown);
-    const localContent = await readLocalNote(this.vaultFs, options?.localPath ?? filePath);
     // 행 이름의 폴더(`DB/행/`)의 파일은 행 페이지 끝에 「📁 이름」 으로 실린다 — 노트와 같다(ADR-056).
     const noteFiles = noteFolderFilesOfPage(
       this.stateDb,
@@ -1789,7 +1811,7 @@ export class DatabaseSyncer {
       {
         properties,
         notionExportCompact: exportCompact,
-        localContent,
+        localContent: formLocal,
         // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
         notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
       },
@@ -2616,4 +2638,11 @@ function editedSince(previous: DbBaseFile | undefined, path: string, content: st
     previous.hash !== undefined &&
     computeHash(content) !== previous.hash
   );
+}
+
+/** 노트의 frontmatter 에 `title` 키가 있나. */
+function hasTitleKey(note: string | undefined): boolean {
+  const frontmatter =
+    note === undefined ? undefined : /^---\r?\n([\s\S]*?)\r?\n---/.exec(note)?.[1];
+  return frontmatter !== undefined && /^title[\t ]*:/m.test(frontmatter);
 }

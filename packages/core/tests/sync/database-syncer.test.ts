@@ -230,7 +230,8 @@ describe("DatabaseSyncer", () => {
       expect(result.updated).toBe(0);
       expect(mockVaultFs.writeFile).toHaveBeenCalledWith(
         "databases/tasks/Task One.md",
-        expect.stringContaining("title: Task One"),
+        // 파일 이름이 제목이면 `title:` 을 적지 않는다(F5).
+        expect.not.stringContaining("title:"),
       );
       expect(mockStateDb.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -450,7 +451,7 @@ describe("DatabaseSyncer", () => {
       );
       expect(mdCall).toBeTruthy();
       const writtenContent = mdCall[1] as string;
-      expect(writtenContent).toContain("title: My Task");
+      expect(writtenContent).not.toContain("title:");
       expect(writtenContent).toContain("Status: Done");
       expect(writtenContent).toContain("Priority: 3");
       expect(writtenContent).toContain("frontend");
