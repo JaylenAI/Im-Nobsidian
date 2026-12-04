@@ -21,7 +21,7 @@
 - [x] P25 합치기(ADR-062) — 덧붙이기만 한 자리는 둘 다 · 페이지 frontmatter 키 단위로 받기 · `update_content` CAS 는 쓰지 않음(가드 N-05 로)
 - [x] P26 감지 보강(ADR-063) — 새 볼트 첫 pull 62초 → 20.8초(블록 속 DB 는 훑을 페이지의 블록에서) · 웹훅은 기본 흐름에 넣지 않음
 - [x] P27 보기(ADR-064) — 보드 → Bases 칸반 + `groupOrder`(Obsidian 1.15.1 화면 확인) · `sync.rowMoveColumns` · 플러그인 최소 1.14.0 은 릴리스 때(versions.json 과 함께)
-- [ ] P28 검증 체계
+- [x] P28 검증 체계(ADR-065) — fast-check 무작위 왕복 3성질 · 두 볼트 + Notion 상태기계 · 찾은 콜아웃 뒤 인용 결함 고침(30f1d98)
 
 ## 0.22 진행 — P19 남은 파일 자리 · 블록 방식 · 토글 안 · 미리 보기 상한 — v0.22.0 배포
 
