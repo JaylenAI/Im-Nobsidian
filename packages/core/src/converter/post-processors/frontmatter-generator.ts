@@ -1,7 +1,11 @@
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { mergeRowFrontmatter } from "../frontmatter-merge.js";
 import { restoreLinkMarkersInValue } from "../link-restore.js";
-import { joinFrontmatter, stringifyFrontmatter } from "../../utils/frontmatter.js";
+import {
+  joinFrontmatter,
+  splitFrontmatter,
+  stringifyFrontmatter,
+} from "../../utils/frontmatter.js";
 
 export class FrontmatterGenerator implements Processor {
   readonly name = "FrontmatterGenerator";
@@ -18,11 +22,16 @@ export class FrontmatterGenerator implements Processor {
     const pull = input.context.direction === "pull";
     const normalized = normalizeProperties(properties, pull);
 
-    // 행은 받은 속성을 로컬 frontmatter 에 합친다 — 로컬에만 있는 키 · 키 차례 · 적은 모양을 지킨다(F-08).
+    // 받은 속성을 로컬 frontmatter 에 키마다 합친다 — 키 차례 · 값이 같은 키의 적은 모양(`[a, b]` · 따옴표 · 주석)을
+    // 지킨다(F-08). 행은 로컬에만 있는 키도 둔다. 페이지는 frontmatter 전부가 본문의 속성 블록으로 오가므로 로컬의
+    // 키도 모두 Notion 이 정한다 — 블록에서 지운 키는 지운다. 예전에는 페이지의 키 하나만 달라도 모든 키를 받은
+    // 모양으로 다시 적었다(합친 노트의 `tags: [a]` 가 줄마다 쓴 목록이 됐다).
     const { localContent, notionKeys } = input.metadata;
+    const owned =
+      notionKeys ?? (localContent === undefined ? undefined : frontmatterKeys(localContent));
     const merged =
-      pull && localContent !== undefined && notionKeys
-        ? mergeRowFrontmatter(localContent, normalized, new Set(notionKeys))
+      pull && localContent !== undefined && owned
+        ? mergeRowFrontmatter(localContent, normalized, new Set(owned))
         : null;
     const content = merged
       ? joinFrontmatter(merged, input.content)
@@ -90,4 +99,14 @@ function normalizeDate(dateStr: string): string {
     return dateStr.split("T")[0] ?? dateStr;
   }
   return dateStr;
+}
+
+/** 노트 frontmatter 의 키 — 읽지 못하면 없다(받은 대로 쓴다). */
+function frontmatterKeys(note: string): string[] | undefined {
+  try {
+    const split = splitFrontmatter(note);
+    return split.hasFrontmatter ? Object.keys(split.data) : undefined;
+  } catch {
+    return undefined;
+  }
 }

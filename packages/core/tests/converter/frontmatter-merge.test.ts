@@ -180,10 +180,34 @@ describe("FrontmatterGenerator — 행을 받을 때만 합친다 (F-08)", () =>
     expect(result.content).toBe(NOTE.replace("상태: 진행 중", "상태: 완료"));
   });
 
-  it("notionKeys 가 없으면(페이지) 예전처럼 받은 속성만 적는다", () => {
+  it("페이지(notionKeys 없음)는 로컬 키도 모두 Notion 의 것 — 속성 블록에서 지운 키는 지우고 남은 키의 줄 · 주석은 둔다", () => {
     const result = generator.process({
       content: "본문",
       metadata: { properties: { 상태: "완료" }, localContent: NOTE },
+      context: pull,
+    });
+    expect(result.content).toBe(
+      "---\n# 이 노트는 손으로 고친다\n상태: 완료\n\n# 일정\n---\n본문\n",
+    );
+  });
+
+  it("페이지의 키 하나만 바뀌어도 다른 키의 적은 모양(`[a, b]` · 따옴표)은 그대로", () => {
+    const local = '---\ntags: [a, b]\ntitle: "제목"\nstatus: x\n---\n본문\n';
+    const result = generator.process({
+      content: "본문",
+      metadata: {
+        properties: { tags: ["a", "b"], title: "제목", status: "완료" },
+        localContent: local,
+      },
+      context: pull,
+    });
+    expect(result.content).toBe(local.replace("status: x", "status: 완료"));
+  });
+
+  it("로컬 노트가 없거나 frontmatter 가 없으면 받은 속성만 적는다", () => {
+    const result = generator.process({
+      content: "본문",
+      metadata: { properties: { 상태: "완료" }, localContent: "본문만\n" },
       context: pull,
     });
     expect(result.content).toBe("---\n상태: 완료\n---\n본문\n");
