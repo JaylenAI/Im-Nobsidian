@@ -1741,7 +1741,12 @@ export class DatabaseSyncer {
       computeHash,
     );
     const formLocal = meta?.note ?? localContent;
-    properties.title = title;
+    // 파일 이름이 제목을 따르면 `title:` 을 적지 않는다 — 페이지와 같다(D2). 볼트에서 만든 행에는 이 키가 없어, 받은 볼트에만
+    // 생겼다(2026-12-04 감사 F5). push 는 키가 없으면 파일 이름을 제목으로 쓴다(`noteTitle`) — 그 이름이 제목과 꼭 같을 때만 뺀다.
+    // 이미 적어 둔 노트는 그대로 둔다.
+    if (wikilinkTitleFromPath(filePath) !== title || hasTitleKey(formLocal)) {
+      properties.title = title;
+    }
 
     if (downloadMedia) {
       await this.localizeFileProperties(rawProperties, properties, safeName);
@@ -2633,4 +2638,11 @@ function editedSince(previous: DbBaseFile | undefined, path: string, content: st
     previous.hash !== undefined &&
     computeHash(content) !== previous.hash
   );
+}
+
+/** 노트의 frontmatter 에 `title` 키가 있나. */
+function hasTitleKey(note: string | undefined): boolean {
+  const frontmatter =
+    note === undefined ? undefined : /^---\r?\n([\s\S]*?)\r?\n---/.exec(note)?.[1];
+  return frontmatter !== undefined && /^title[\t ]*:/m.test(frontmatter);
 }

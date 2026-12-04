@@ -213,10 +213,11 @@ describe("push --dry-run 이 원격을 본다", () => {
     await orchestrator.pull();
     const path = db.getByNotionId(row.id)!.obsidianPath;
     const pulled = vault.read(path)!;
-    expect(pulled.startsWith("---\n")).toBe(true);
+    // 속성이 제목뿐인 행은 frontmatter 가 없다 — 파일 이름이 제목이다(F5).
+    expect(pulled.startsWith("---\n")).toBe(false);
 
     at("10:02:00");
-    vault.write(path, pulled.replace("---\n", "---\nMemo: 로컬 메모\n"));
+    vault.write(path, `---\nMemo: 로컬 메모\n---\n${pulled}`);
     notion.edit(row.id, (page) => {
       page.body = "행 본문 원격";
     });

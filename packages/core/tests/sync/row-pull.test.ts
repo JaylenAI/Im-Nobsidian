@@ -79,7 +79,16 @@ describe("DB 행 받기 (Phase 4)", () => {
 
       expect(await build().pull()).toMatchObject({ created: 1, failed: [] });
 
-      expect(vault.read("Tasks/새 행.md")).toBe("---\n진척: 0\ntitle: 새 행\n---\n\n본문\n");
+      expect(vault.read("Tasks/새 행.md")).toBe("---\n진척: 0\n---\n\n본문\n");
+    });
+
+    it("파일 이름이 제목과 꼭 같지 않으면 `title:` 을 적는다 — push 가 파일 이름으로 제목을 바꾸지 않게(F5)", async () => {
+      addRow("새/행", 0);
+      expect(await build().pull()).toMatchObject({ created: 1, failed: [] });
+      const path = [...vault.files.keys()].find(
+        (p) => p.startsWith("Tasks/") && p.endsWith(".md"),
+      )!;
+      expect(vault.read(path)).toContain("title: 새/행");
     });
 
     it("로컬에 빈 값으로 적어 둔 속성 줄은 남는다 — Notion 에서 다른 속성만 바뀌었을 때", async () => {
