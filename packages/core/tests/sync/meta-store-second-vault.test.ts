@@ -113,26 +113,37 @@ describe("두 번째 볼트의 로컬 표기(ADR-061)", () => {
 
     const b = vaultOf("b");
     expect(await b.orchestrator.pull()).toMatchObject({ failed: [] });
-    expect(b.vault.read("Rich.md")?.trimEnd()).toBe(RICH.trimEnd());
-    expect(b.vault.read("Plain.md")?.trimEnd()).toBe(PLAIN.trimEnd());
+    expect(b.vault.read("Rich.md")).toBe(RICH);
+    expect(b.vault.read("Plain.md")).toBe(PLAIN);
     // 메타 DB 는 볼트로 오지 않는다.
     expect([...b.vault.files.keys()].some((path) => path.includes(META_DB_TITLE))).toBe(false);
   });
 
-  it("눈에 띄는 표기가 없어도 받으면 달라지는 노트(두 칸 들여쓴 목록 · 코드 언어 별칭)는 적는다 — 빈 줄만 다른 노트는 적지 않는다", async () => {
+  it("눈에 띄는 표기가 없어도 받으면 달라지는 노트(두 칸 들여쓴 목록 · 코드 언어 별칭 · 빈 줄 배치 · 끝 줄바꿈)는 적는다 — 새 볼트가 같은 바이트로 받는다(P29)", async () => {
     const a = vaultOf("a");
     const indented = ["- 위", "  - 두 칸 아래", "", "", "문단", ""].join("\n");
     a.vault.write("Indented.md", indented);
     a.vault.write("Code.md", "본문\n\n```js\nx\n```\n");
     a.vault.write("Plain.md", PLAIN);
     a.vault.write("Heading.md", "# 제목\n본문\n");
+    a.vault.write("NoNewline.md", "# 제목\n\n본문");
+    a.vault.write("Standard.md", "# 제목\n\n본문\n");
     await a.orchestrator.push();
-    expect(metaRows()).toHaveLength(2);
+    // 받으면 같은 노트(Plain · Standard)만 적지 않는다.
+    expect(metaRows()).toHaveLength(4);
 
     const b = vaultOf("b");
     await b.orchestrator.pull();
-    expect(b.vault.read("Indented.md")?.trimEnd()).toBe(indented.trimEnd());
-    expect(b.vault.read("Code.md")).toContain("```js\n");
+    for (const path of [
+      "Indented.md",
+      "Code.md",
+      "Plain.md",
+      "Heading.md",
+      "NoNewline.md",
+      "Standard.md",
+    ]) {
+      expect(b.vault.read(path)).toBe(a.vault.read(path));
+    }
   });
 
   it("Notion 에서 본문을 고쳐도 B 는 고친 글과 A 의 표기를 함께 받는다", async () => {
@@ -182,6 +193,58 @@ describe("두 번째 볼트의 로컬 표기(ADR-061)", () => {
     const c = vaultOf("c");
     await c.orchestrator.pull();
     expect(c.vault.read("Rich.md")).toContain("%%B 의 메모%%");
+  });
+
+  it("하위 페이지를 둔 노트 — 새 볼트도 링크 줄 없이, 폴더 노트 · 폴더 옆 노트를 같은 자리에 받는다(P29)", async () => {
+    const a = vaultOf("a");
+    a.vault.write("X/X.md", "폴더 노트 글\n");
+    a.vault.write("X/Y.md", "하위\n");
+    a.vault.write("N.md", "노트 글\n");
+    a.vault.write("N/M.md", "노트의 하위\n");
+    a.vault.write("N/M/K.md", "손자\n");
+    expect((await a.orchestrator.push()).failed).toEqual([]);
+
+    const b = vaultOf("b");
+    expect((await b.orchestrator.pull()).failed).toEqual([]);
+    const notes = (vault: MemoryVault) =>
+      Object.fromEntries(
+        [...vault.files.entries()]
+          .filter(([path]) => path.endsWith(".md"))
+          .map(([path, file]) => [path, file.content])
+          .sort(),
+      );
+    expect(notes(b.vault)).toEqual(notes(a.vault));
+    for (const v of [a, b]) {
+      const again = await v.orchestrator.sync();
+      expect(again.push).toMatchObject({ created: 0, updated: 0 });
+      expect(again.pull).toMatchObject({ created: 0, updated: 0 });
+    }
+  });
+
+  it("Notion 에서 만들거나 옮겨 온 하위 페이지 — 볼트 A 와 새 볼트가 같게 받는다(P29)", async () => {
+    const a = vaultOf("a");
+    a.vault.write("N.md", "노트 글\n");
+    a.vault.write("M.md", "엠\n");
+    a.vault.write("F/F.md", "폴더 노트\n");
+    a.vault.write("F/G.md", "지\n");
+    a.vault.write("K.md", "케이\n");
+    expect((await a.orchestrator.push()).failed).toEqual([]);
+    const id = (path: string) => a.db.getByPath(path)!.notionPageId!;
+    // Notion 에서 옮긴다 — 수정 시각은 그대로(ADR-039 실측).
+    notion.pages.get(id("M.md"))!.parent = id("N.md");
+    notion.pages.get(id("K.md"))!.parent = id("F/F.md");
+    expect((await a.orchestrator.pull({ force: true })).failed).toEqual([]);
+
+    const b = vaultOf("b");
+    expect((await b.orchestrator.pull()).failed).toEqual([]);
+    const notes = (vault: MemoryVault) =>
+      Object.fromEntries(
+        [...vault.files.entries()]
+          .filter(([path]) => path.endsWith(".md"))
+          .map(([path, file]) => [path, file.content])
+          .sort(),
+      );
+    expect(notes(b.vault)).toEqual(notes(a.vault));
   });
 
   it("끄면 메타 DB 를 만들지도 읽지도 않는다", async () => {

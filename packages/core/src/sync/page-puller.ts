@@ -462,13 +462,13 @@ export class PagePuller {
       return created;
     }
 
-    const fileType: "file" | "folder-note" = hasChildPages ? "folder-note" : "file";
-    const noteDir = hasChildPages
-      ? parentPath
-        ? `${parentPath}/${safeName}`
-        : safeName
-      : parentPath;
-    if (hasChildPages) await this.vaultFs.ensureFolder(noteDir);
+    // 노트를 올린 볼트가 폴더 옆에 두었으면(`X.md` + `X/`) 같은 자리에 — 하위 페이지는 `X/` 에 든다(P29 · 메타 DB).
+    const beside = hasChildPages && (await this.metaStore?.noteFor(pageId))?.layout === "beside";
+    const asFolderNote = hasChildPages && !beside;
+    const fileType: "file" | "folder-note" = asFolderNote ? "folder-note" : "file";
+    const childFolder = parentPath ? `${parentPath}/${safeName}` : safeName;
+    const noteDir = asFolderNote ? childFolder : parentPath;
+    if (hasChildPages) await this.vaultFs.ensureFolder(childFolder);
     const claim = await this.resolveUniqueFilePath(noteDir, safeName, pageId, { adopt: true });
     let filePath = claim.path;
     const render = async (path: string, local?: string) =>

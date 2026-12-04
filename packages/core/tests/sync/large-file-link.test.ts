@@ -116,7 +116,7 @@ describe("받지 않은 큰 파일의 «Notion 에서 열기» 링크", () => {
   it("받은 뒤 변환(후처리)을 지나도 링크 그대로다 — 페이지 주소가 위키링크로 바뀌지 않는다", () => {
     // 2026-10-28 실측: 블록을 모르는 서명 URL 의 링크는 페이지 주소만 갖는다. 후처리의 Notion 링크 복원이 그것을
     // `[[↗ Notion 에서 열기 · 5KB]]` 로 바꿔 없는 노트를 가리켰고, push 가 그것을 새 문단으로 올렸다.
-    const note = `앞\n\n[📎 big.zip](${SIGNED}) ${OPEN_PAGE}\n\n뒤`;
+    const note = `앞\n\n[📎 big.zip](${SIGNED}) ${OPEN_PAGE}\n\n뒤\n`;
     const pulled = createDefaultPipeline().convertToMarkdown(
       note,
       { direction: "pull", path: "markdown-api", filePath: "a.md" },

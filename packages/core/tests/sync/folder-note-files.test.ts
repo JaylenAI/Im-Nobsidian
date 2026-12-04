@@ -179,9 +179,9 @@ describe("노트가 품은 폴더의 파일 왕복", () => {
     await b.sync.pull();
 
     // 하위 페이지는 예전처럼 링크로 받는다 — 폴더 첨부만 노트에서 빠진다
-    expect(b.vault.read("X/X.md")).toBe("폴더 노트 글\n\n[[Y]]");
+    expect(b.vault.read("X/X.md")).toBe("폴더 노트 글\n\n[[Y]]\n");
     // 하위가 있는 노트 페이지는 받는 쪽에서 폴더 노트가 된다(예전 규칙) — 파일은 같은 폴더 N 에 든다
-    expect(b.vault.read("N/N.md")).toBe("노트 글\n\n[[M]]");
+    expect(b.vault.read("N/N.md")).toBe("노트 글\n\n[[M]]\n");
     expect(b.vault.read("X/data.csv")).toBe("a,b\n1,2\n");
     expect(b.vault.read("N/sheet.csv")).toBe("x\n");
     // 받은 그림 폴더에 사본이 생기지 않는다
@@ -233,7 +233,7 @@ describe("노트가 품은 폴더의 파일 왕복", () => {
     at("10:07:05");
     await b.sync.pull();
     expect(b.vault.read("N/sheet.csv")).toBeUndefined();
-    expect(b.vault.read("N/N.md")).toBe("노트 글\n\n[[M]]");
+    expect(b.vault.read("N/N.md")).toBe("노트 글\n\n[[M]]\n");
   });
 
   it("Notion 에서 노트 끝에 글을 더 써도 폴더 첨부는 노트로 새지 않고, 다시 올려도 블록을 지킨다", async () => {

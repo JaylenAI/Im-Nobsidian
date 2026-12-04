@@ -64,26 +64,26 @@ describe("받기 — 가시 링크에 북마크의 주소와 캡션", () => {
   it("캡션이 없으면 주소가 이름이고, 목적지의 괄호는 인코딩한다", () => {
     const url = "https://example.com/a(b)c?x=1&y=2#frag";
     expect(pull(tag(A), targets([[A, url]]))).toBe(
-      `[🔖 ${url}](https://example.com/a%28b%29c?x=1&y=2#frag)${marker(A)}`,
+      `[🔖 ${url}](https://example.com/a%28b%29c?x=1&y=2#frag)${marker(A)}\n`,
     );
   });
 
   it("캡션이 있으면 캡션이 이름 — 대괄호 · 백틱은 escape, 줄바꿈은 펴고, `%%` 는 줄인다", () => {
     const caption = "[PDF] `a]b`\n논문 %%x%%";
     expect(pull(tag(A), targets([[A, "https://arxiv.org/abs/1706.03762", caption]]))).toBe(
-      `[🔖 \\[PDF\\] \\\`a\\]b\\\` 논문 %x%](https://arxiv.org/abs/1706.03762)${marker(A)}`,
+      `[🔖 \\[PDF\\] \\\`a\\]b\\\` 논문 %x%](https://arxiv.org/abs/1706.03762)${marker(A)}\n`,
     );
   });
 
   it("블록을 읽지 못한 북마크는 Notion 의 블록을 가리키는 링크로 남는다", () => {
     expect(pull(`${tag(A)}\n\n${tag(B)}`, targets([[B, "https://example.org/"]]))).toBe(
-      `[🔖 Bookmark](${tagUrl(A)})${marker(A)}\n\n[🔖 https://example.org/](https://example.org/)${marker(B)}`,
+      `[🔖 Bookmark](${tagUrl(A)})${marker(A)}\n\n[🔖 https://example.org/](https://example.org/)${marker(B)}\n`,
     );
   });
 
   it("Notion 주소를 북마크해도 위키링크로 바뀌지 않는다", () => {
     const url = "https://www.notion.so/0123456789abcdef0123456789abcdef";
-    expect(pull(tag(A), targets([[A, url]]))).toBe(`[🔖 ${url}](${url})${marker(A)}`);
+    expect(pull(tag(A), targets([[A, url]]))).toBe(`[🔖 ${url}](${url})${marker(A)}\n`);
   });
 
   it("목록 · 토글 안 북마크도 같은 깊이에서 바뀐다", () => {

@@ -85,7 +85,9 @@ import { ConflictWorkflow } from "./conflict-workflow.js";
 import { PagePusher } from "./page-pusher.js";
 import { PagePuller } from "./page-puller.js";
 import type { PreserveMarker } from "../types/convert.js";
-import { NotionMetaStore } from "./notion-meta-store.js";
+import { NotionMetaStore, type MetaLayout } from "./notion-meta-store.js";
+import type { ChildTag } from "../converter/child-tags.js";
+import type { SyncRecord } from "../types/sync.js";
 import { freshPullForm } from "../converter/sent-form.js";
 import { resolveNotionLinks } from "./notion-link-pass.js";
 import { notesWithResolvableWikilinks } from "./push-link-pass.js";
@@ -160,6 +162,8 @@ export class SyncOrchestrator {
   private readonly discovery: DatabaseDiscovery;
   /** 메타 DB(ADR-061) — 로컬에만 있는 표기를 Notion 에 두어 다른 볼트도 같은 꼴로 받는다. */
   private readonly metaStore: NotionMetaStore;
+  /** 메타 DB 에 적는 동안의 하위 페이지 — 부모 페이지 id(하이픈 없이) → 자식. 받는 볼트의 꼴을 셀 때 쓴다(P29). */
+  private metaChildren: Map<string, ChildTag[]> | null = null;
 
   // 원격 페이지를 볼트에 받는다 — 새로 생긴 · 바뀐 · 지운 페이지, 충돌의 원격 렌더.
   private readonly puller: PagePuller;
@@ -340,11 +344,15 @@ export class SyncOrchestrator {
       isDatabaseMode(config) ? undefined : config.notion.rootPageId,
       config.sync.metaStore,
       (note, path) => {
-        const fresh = freshPullForm(pipeline, note, {
-          filePath: path,
-          parentMode: config.notion.parentMode,
-        });
-        return fresh === null || withoutBlankLines(fresh) !== withoutBlankLines(note);
+        const pageId = stateDb.getByPath(path)?.notionPageId;
+        const children = pageId ? (this.metaChildren?.get(compactNotionId(pageId)) ?? []) : [];
+        const fresh = freshPullForm(
+          pipeline,
+          note,
+          { filePath: path, parentMode: config.notion.parentMode },
+          children,
+        );
+        return fresh === null || fresh !== note.replace(/\r\n/g, "\n");
       },
     );
     this.databaseSyncer.useMetaStore(this.metaStore);
@@ -408,12 +416,14 @@ export class SyncOrchestrator {
    * 보낸 노트를 메타 DB 에 적는다(ADR-061) — 보낸 그대로(`baseSnapshot`)와 보존 마커. 페이지와 DB 행. 실패해도 push 는 성공이다: Notion 의 글은 이미 갔고, 다른 볼트가 로컬 표기만 잃는다(로그).
    */
   private async recordMetaNotes(paths: ReadonlySet<string>): Promise<void> {
+    this.metaChildren = childPagesByParent(this.stateDb.getAll());
     const notes: Array<{
       pageId: string;
       path: string;
       note: string;
       markers: PreserveMarker[];
       row: boolean;
+      layout?: MetaLayout;
     }> = [];
     for (const path of paths) {
       const record = this.stateDb.getByPath(path);
@@ -425,10 +435,15 @@ export class SyncOrchestrator {
       ) {
         continue;
       }
+      // 하위 페이지를 둔 노트 파일 — 폴더 노트(`X/X.md`)가 아니라 폴더 옆(`X.md` + `X/`)에 있다(P29).
+      const beside =
+        record.fileType === "file" &&
+        (this.metaChildren.get(compactNotionId(record.notionPageId))?.length ?? 0) > 0;
       notes.push({
         pageId: record.notionPageId,
         path,
         row: record.fileType === "db-row",
+        ...(beside ? { layout: "beside" as const } : {}),
         note: record.baseSnapshot.toString("utf-8"),
         markers: this.stateDb.getPreserveMarkers(path),
       });
@@ -1162,6 +1177,47 @@ export class SyncOrchestrator {
   }
 
   private async executePull(options?: PullOptions): Promise<PullResult> {
+    const records = options?.dryRun ? null : this.stateDb.getAll();
+    const before = records && {
+      children: childPagesByParent(records),
+      paths: new Set(records.map((record) => record.obsidianPath)),
+    };
+    const result = await this.executePullRun(options);
+    if (before) await this.recordChildChanges(before.children, before.paths);
+    return result;
+  }
+
+  /**
+   * 하위 페이지가 바뀐 노트를 메타 DB 에 적는다(P29) — Notion 에서 만들거나 옮겨 온 하위 페이지는 이 볼트에서 노트에 링크 줄 없이
+   * 하위 폴더로 받는다. 새 볼트는 Notion 본문의 하위 페이지 블록을 링크 줄로 받으므로, 이 볼트의 노트 · 자리를 적어 같게 받게 한다.
+   * 이번에 새로 받은 노트는 Notion 의 꼴 그대로라 적지 않는다 — 받기 전부터 있던 노트만(`known`).
+   */
+  private async recordChildChanges(
+    before: ReadonlyMap<string, readonly ChildTag[]>,
+    known: ReadonlySet<string>,
+  ): Promise<void> {
+    const records = this.stateDb.getAll();
+    const after = childPagesByParent(records);
+    const pathOf = new Map(
+      records.flatMap((record) =>
+        record.notionPageId ? [[compactNotionId(record.notionPageId), record.obsidianPath]] : [],
+      ),
+    );
+    const ids = (tags: readonly ChildTag[] | undefined) =>
+      (tags ?? [])
+        .map((tag) => tag.id)
+        .sort()
+        .join(",");
+    const parents = new Set<string>();
+    for (const key of new Set([...before.keys(), ...after.keys()])) {
+      if (ids(before.get(key)) === ids(after.get(key))) continue;
+      const path = pathOf.get(key);
+      if (path !== undefined && known.has(path)) parents.add(path);
+    }
+    if (parents.size > 0) await this.recordMetaNotes(parents);
+  }
+
+  private async executePullRun(options?: PullOptions): Promise<PullResult> {
     const startTime = Date.now();
     this.assertConnectionScope();
     this.alignStatePaths();
@@ -2118,12 +2174,24 @@ function trashedKeptOf(paths: readonly string[] | null): { remoteTrashed?: reado
 }
 
 /**
- * 빈 줄을 뺀 글 — 메타 DB 에 둘지 가를 때 빈 줄 배치 · 끝 줄바꿈만 다른 노트는 같은 노트로 본다(ADR-061). 제목 뒤 빈 줄이
- * 없는 노트처럼 흔한 차이라, 넣으면 거의 모든 노트가 push 마다 요청을 하나 더 쓴다.
+ * 부모 페이지마다 하위 페이지 — 볼트의 폴더에서 올린 노트 · 폴더. Notion 은 이것을 부모 본문의 하위 페이지 블록으로 보이고, 새
+ * 볼트는 링크 줄로 받는다. 제목은 파일 · 폴더 이름이다 — 받으면 달라지는지만 가르면 된다.
  */
-function withoutBlankLines(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .join("\n");
+function childPagesByParent(records: readonly SyncRecord[]): Map<string, ChildTag[]> {
+  const byParent = new Map<string, ChildTag[]>();
+  for (const record of records) {
+    if (!record.notionPageId || !record.notionParentId || record.fileType === "db-row") continue;
+    const id = compactNotionId(record.notionPageId);
+    const name = record.obsidianPath.replace(/\/$/, "").split("/").pop()!.replace(/\.md$/i, "");
+    const parent = compactNotionId(record.notionParentId);
+    const list = byParent.get(parent) ?? [];
+    list.push({
+      kind: "page",
+      id,
+      title: name,
+      tag: `<page url="https://www.notion.so/${id}">${name}</page>`,
+    });
+    byParent.set(parent, list);
+  }
+  return byParent;
 }
