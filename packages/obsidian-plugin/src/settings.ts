@@ -76,7 +76,7 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       )
       .addComponent((el) =>
         new SecretComponent(this.app, el).setValue(settings.tokenSecret).onChange(async (value) => {
-          settings.tokenSecret = value;
+          settings.tokenSecret = secretName(value);
           await this.changeConnection();
         }),
       );
@@ -541,7 +541,7 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
         new SecretComponent(this.app, el)
           .setValue(connection.tokenSecret)
           .onChange(async (value) => {
-            connection.tokenSecret = value;
+            connection.tokenSecret = secretName(value);
             await this.changeConnection();
           }),
       );
@@ -729,4 +729,11 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       .sort((a, b) => a.localeCompare(b));
     return current !== null && !folders.includes(current) ? [current, ...folders] : folders;
   }
+}
+
+/**
+ * 키체인 칸의 값 — Obsidian 1.16 부터 칸을 비우면 `null` 을 준다(그 전 타입은 `string`). 비운 칸은 «토큰 없음» 이다.
+ */
+function secretName(value: string | null): string {
+  return value ?? "";
 }
