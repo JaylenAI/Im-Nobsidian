@@ -41,6 +41,7 @@ import { shapeAppendRequests, type BlockRequest } from "./block-tree.js";
 import { richTextChunks } from "./rich-text.js";
 import { iconValueOf } from "./decoration-values.js";
 import { propertyDefinitionOf } from "../view/property-definition.js";
+import { NOTION_API_VERSION } from "../constants/notion-api.js";
 
 /**
  * Notion SDK 의 404(`object_not_found`) 판별 — 링크드 DB·미공유 데이터 소스·삭제된
@@ -326,6 +327,8 @@ export class NotionClient {
     this.client = new SdkClient(
       {
         auth: options.token,
+        // 판은 SDK 기본값에 맡기지 않는다 — constants/notion-api.ts.
+        notionVersion: NOTION_API_VERSION,
         timeoutMs: options.timeoutMs ?? defaults.timeoutMs,
         logLevel: LogLevel.ERROR,
         // 재시도는 withRateLimit 한 곳에서만 한다. SDK 5.x 는 기본으로 429·529 를 2회
