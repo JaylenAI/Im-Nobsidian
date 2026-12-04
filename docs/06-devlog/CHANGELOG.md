@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+> 동기화가 처음부터 다시 하지 않는다(ADR-058). 첫 push 195초 → 63초, 주기 전체 대조 약 130초 → 64초(노트 150개 · 워크스페이스 페이지
+> 약 13.8k, 2026-12-04 실측). Notion 휴지통의 노트를 삭제 동기화가 꺼져 있어도 알린다.
+
+### Added
+
+- **Notion 휴지통 알림** — `sync.deleteSync` 가 꺼져 있어도 Notion 휴지통에 든 노트를 pull · sync · status · `--json`(`remoteTrashed`) ·
+  플러그인 알림에 싣는다. 예전에는 「최신」 이라 했다가 그 노트를 고쳐 push 할 때서야 실패했다
+- **`advanced.notionPlan`**(`standard` · `business`) — 요금제의 분당 한도(180 · 600)의 95% 까지 몰아 보낸다. 플러그인 설정 「Notion 요금제」
+
+### Changed
+
+- **요청 빠르기** — 요청마다 350ms 를 띄우던 것을 60초 창의 요청 수로 바꿨다. `advanced.rateLimitIntervalMs` 는 읽지 않는다(350 이 아니면
+  경고) — 간격은 `advanced.minRequestIntervalMs`(기본 50)
+- **삭제 찾기** — pull 마다 휴지통 검색(`filter:{in_trash:true}`)으로 지난 검색 뒤 휴지통에 든 것만 확인한다. 하나씩 묻는 차례는 보정으로 남는다
+- **DB 찾기** — 처음 · `--force` 는 페이지마다 자식 블록을 읽지 않고 DB search 로 한꺼번에 찾는다(노트 150개: 157 요청 → 13)
+- **블록 → 페이지 표** — 실행을 넘어 둔다. 주기 전체 대조가 블록 부모를 처음부터 묻지 않는다. 모르는 블록은 6개씩 한꺼번에 묻는다
+- **첫 push 의 차례** — 새 노트는 위키링크가 가리키는 새 노트부터 만든다. 뒤에 만든 노트로 가는 링크 때문에 노트를 한 번 더 보내던 것이
+  고리에 든 것만 남는다(150개: 136 → 6)
+- **Notion-Version 고정** — `2025-09-03` 을 코드 상수로 보낸다(SDK 기본값에 맡기지 않는다). SDK `@notionhq/client` 5.34, Node 22.13+.
+  `pnpm test` 는 한 번 돌고 끝난다(감시는 `test:watch`)
+
 ## [0.22.0] - 2026-11-02
 
 > 볼트의 파일은 DB 폴더 바로 아래를 빼고 모두 Notion 에 자리가 있다(P19 · ADR-057). DB 행 이름의 폴더 · 볼트 맨 위의 파일도 그
