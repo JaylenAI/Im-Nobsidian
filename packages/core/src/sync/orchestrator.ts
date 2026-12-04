@@ -1,3 +1,4 @@
+import { parseTrashedKept, TRASHED_KEPT_META_KEY } from "./deletion-sweep.js";
 import type {
   PushOptions,
   PushResult,
@@ -85,6 +86,7 @@ import { PagePusher } from "./page-pusher.js";
 import { PagePuller } from "./page-puller.js";
 import { resolveNotionLinks } from "./notion-link-pass.js";
 import { notesWithResolvableWikilinks } from "./push-link-pass.js";
+import { orderByLinkTargets } from "./push-order.js";
 import { PullPlanner } from "./pull-planner.js";
 import { RemoteDetector, type RemoteDetection } from "./remote-detector.js";
 import { rerenderTargets } from "./rerender-targets.js";
@@ -825,9 +827,28 @@ export class SyncOrchestrator {
       await this.pusher.convertPreparedFolders(leavingPaths(pushing), failed),
     );
     counts.moved += converted.size;
+    // 새 노트는 위키링크가 가리키는 새 노트부터 만든다 — 그래야 처음부터 멘션으로 올라가 한 번 더 보내지 않는다.
+    const firstRound = pushing.filter((c) => !pushedEarly.has(c.path) && !converted.has(c.path));
+    const { ordered, waitsFor } = orderByLinkTargets(
+      firstRound,
+      await this.newNoteContents(firstRound),
+    );
+    const finished = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+    for (const path of new Set([...waitsFor.values()].flat())) {
+      let resolve!: () => void;
+      finished.set(path, { promise: new Promise<void>((r) => (resolve = r)), resolve });
+    }
     await runPool(
-      pushing.filter((c) => !pushedEarly.has(c.path) && !converted.has(c.path)),
-      firstAttempt,
+      ordered,
+      async (change) => {
+        // 기다리는 대상은 차례에서 앞서 이미 집어 갔다 — 끝나면(실패해도) 풀린다.
+        for (const target of waitsFor.get(change.path) ?? []) await finished.get(target)?.promise;
+        try {
+          await firstAttempt(change);
+        } finally {
+          finished.get(change.path)?.resolve();
+        }
+      },
       { concurrency: this.config.advanced.concurrency, signal: options?.signal },
     );
 
@@ -1275,6 +1296,7 @@ export class SyncOrchestrator {
         moveSkipped: relocated.skipped,
         relinked,
         excluded,
+        ...trashedKeptOf(this.detector.trashedKeptPaths()),
       };
     };
 
@@ -1692,6 +1714,7 @@ export class SyncOrchestrator {
       remoteMoves: [...moves.moved, ...renames.renamed, ...rowRenames.renamed],
       remoteMoveSkipped: [...moves.skipped, ...renames.skipped, ...rowRenames.skipped],
       remoteExcluded: [...exclusions.values()],
+      ...trashedKeptOf(this.trashedKeptFromState()),
     };
   }
 
@@ -1756,7 +1779,38 @@ export class SyncOrchestrator {
       pendingOperations: conflictRecords.length,
       lastSyncAt,
       lastFullScanAt: this.stateDb.getMeta(LAST_FULL_PULL_META_KEY),
+      ...trashedKeptOf(this.trashedKeptFromState()),
     };
+  }
+
+  /**
+   * 지난 pull 이 «Notion 휴지통에 있지만 볼트에 남긴» 것으로 적어 둔 노트(deleteSync 꺼짐) — 요청 없이 상태 메타에서 읽는다.
+   * 다음 pull 이 다시 확인해 되살린 것은 뺀다.
+   */
+  private trashedKeptFromState(): string[] | null {
+    if (this.config.sync.deleteSync) return null;
+    const kept = parseTrashedKept(this.stateDb.getMeta(TRASHED_KEPT_META_KEY));
+    if (kept.size === 0) return [];
+    // 기록의 id 모양(하이픈 유무)과 상관없이 고른다.
+    return this.stateDb
+      .getAll()
+      .filter((r) => r.notionPageId !== null && kept.has(compactNotionId(r.notionPageId)))
+      .map((r) => r.obsidianPath)
+      .sort();
+  }
+
+  /** 새로 만들 노트의 본문 — 만드는 차례를 정하는 데만 쓴다. 읽지 못한 노트는 빼고(차례만 바뀔 뿐이다). */
+  private async newNoteContents(changes: readonly LocalChange[]): Promise<Map<string, string>> {
+    const contents = new Map<string, string>();
+    for (const change of changes) {
+      if (change.type !== "created" || !change.path.toLowerCase().endsWith(".md")) continue;
+      try {
+        contents.set(change.path, await this.vaultFs.readFile(change.path));
+      } catch {
+        // 만들 때 다시 읽는다 — 거기서 실패가 알려진다.
+      }
+    }
+    return contents;
   }
 
   /**
@@ -1998,4 +2052,9 @@ function pushOperationOf(change: LocalChange): ProgressItem["operation"] {
     case "modified":
       return "update";
   }
+}
+
+/** 결과에 싣는 «Notion 휴지통에 있지만 볼트에 남긴 노트» — 없으면 싣지 않는다. */
+function trashedKeptOf(paths: readonly string[] | null): { remoteTrashed?: readonly string[] } {
+  return paths && paths.length > 0 ? { remoteTrashed: paths } : {};
 }
