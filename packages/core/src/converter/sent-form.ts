@@ -45,7 +45,9 @@ export function sentForm(
   return JSON.stringify([
     path,
     body,
-    sortKeys(result.properties),
+    sortKeys(
+      context.parentMode === "database" ? withoutEmptyValues(result.properties) : result.properties,
+    ),
     result.deferredCode,
     result.images,
   ]);
@@ -177,6 +179,23 @@ function canonicalBody(nfm: string): string {
 }
 
 /** 객체의 키를 차례대로 — 안쪽 객체까지. 날짜 · 배열의 차례는 그대로다. */
+/**
+ * DB 행의 빈 값을 뺀 속성 — 행 push 는 frontmatter 에서 지운 키를 그 열을 비우는 것으로 보낸다(`diffRowProperties`). 그래서
+ * `완료: false` · `마감:` · `태그: []` 와 키가 없는 것은 Notion 에서 같다(P29 — 사용자가 지운 키가 받을 때 되살아났다).
+ */
+function withoutEmptyValues(properties: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(properties).filter(
+      ([, value]) =>
+        value !== null &&
+        value !== undefined &&
+        value !== false &&
+        value !== "" &&
+        !(Array.isArray(value) && value.length === 0),
+    ),
+  );
+}
+
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value === null || typeof value !== "object" || value instanceof Date) return value;
