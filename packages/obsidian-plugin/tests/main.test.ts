@@ -152,7 +152,13 @@ import {
 } from "@im-nobsidian/core";
 import { SqlJsStateDB } from "../src/state/sqljs-state-db.js";
 import { ConnectionEngine } from "../src/connection/connection-engine.js";
-import { FilteredVaultFS, IGNORE_FILE, ScopedVaultFS, type OutsideVault } from "@im-nobsidian/core";
+import {
+  DEFAULT_CONFIG,
+  FilteredVaultFS,
+  IGNORE_FILE,
+  ScopedVaultFS,
+  type OutsideVault,
+} from "@im-nobsidian/core";
 import { StateDbCopyStaleError, StateDbFile } from "../src/state/state-db-file.js";
 import sqlJsWasm from "sql.js/dist/sql-wasm-browser.wasm";
 
@@ -1234,6 +1240,7 @@ describe("ImNobsidianPlugin", () => {
       expect(built().conversion).toMatchObject({
         imageDownload: "immediate",
         preferMarkdownApi: true,
+        markdownVersion: DEFAULT_CONFIG.conversion.markdownVersion,
       });
       expect(built().notion).toMatchObject({ parentMode: "page", databases: [] });
       expect(built().notion.databaseId).toBeUndefined();
@@ -1244,6 +1251,7 @@ describe("ImNobsidianPlugin", () => {
         fullReconcileInterval: 0,
         downloadMedia: false,
         preferMarkdownApi: false,
+        markdownVersion: "v2",
         syncFiles: false,
         createDatabases: false,
         notifications: "default",
@@ -1265,7 +1273,11 @@ describe("ImNobsidianPlugin", () => {
         createDatabases: false,
         notifications: "default",
       });
-      expect(built().conversion).toMatchObject({ imageDownload: "skip", preferMarkdownApi: false });
+      expect(built().conversion).toMatchObject({
+        imageDownload: "skip",
+        preferMarkdownApi: false,
+        markdownVersion: "v2",
+      });
       expect(built().notion).toMatchObject({
         parentMode: "database",
         databaseId: "35a13b18-d382-80cf-9057-e37e6e473e41",

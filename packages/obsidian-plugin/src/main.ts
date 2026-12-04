@@ -92,6 +92,8 @@ export interface ImNobsidianSettings {
   downloadMedia?: boolean;
   /** 본문을 Notion Markdown API 로 주고받는다(`conversion.preferMarkdownApi`) — 끄면 블록 API. 없으면 쓴다. */
   preferMarkdownApi?: boolean;
+  /** Markdown API 의 판(`conversion.markdownVersion`, ADR-059). 없으면 기본값. */
+  markdownVersion?: Config["conversion"]["markdownVersion"];
   /** 볼트의 첨부 파일을 폴더의 Notion 페이지에 올린다(`sync.syncFiles`). 없으면 올린다. */
   syncFiles?: boolean;
   /** DB 정의 파일(사이드카)이 있는 새 폴더를 Notion DB 로 만든다(`sync.createDatabases`, ADR-036). 없으면 만든다. */
