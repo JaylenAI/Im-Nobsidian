@@ -76,7 +76,7 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       )
       .addComponent((el) =>
         new SecretComponent(this.app, el).setValue(settings.tokenSecret).onChange(async (value) => {
-          settings.tokenSecret = value;
+          settings.tokenSecret = secretName(value);
           await this.changeConnection();
         }),
       );
@@ -205,6 +205,37 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       );
 
     new Setting(containerEl)
+      .setName("다른 볼트에도 같은 꼴로 받기")
+      .setDesc(
+        "주석(%%…%%) · 접은 콜아웃 · 표 정렬처럼 Notion 에 담기지 않는 표기를 동기화 루트 아래 「_im-nobsidian」 DB 에 둡니다. " +
+          "다른 기기 · 볼트가 노트를 처음 받을 때 그 표기가 함께 옵니다. 그런 표기가 있는 노트만 적어, 올릴 때 요청이 하나 늘어납니다. " +
+          "DB 모드에서는 쓰지 않습니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.metaStore ?? DEFAULT_CONFIG.sync.metaStore)
+          .onChange(async (value) => {
+            settings.metaStore = value;
+            await this.changeConnection();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName("행을 옮길 때 대상 DB 에 열 더하기")
+      .setDesc(
+        "행 노트를 다른 DB 폴더로 옮기면 Notion 이 옮긴 행의 속성 가운데 대상 DB 에 없는 것을 열로 더합니다(기본). " +
+          "끄면 열을 더하지 않습니다 — 그 값은 Notion 이 숨겨 두고 원래 DB 로 되돌리면 다시 보입니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue((settings.rowMoveColumns ?? DEFAULT_CONFIG.sync.rowMoveColumns) === "add")
+          .onChange(async (value) => {
+            settings.rowMoveColumns = value ? "add" : "omit";
+            await this.changeConnection();
+          }),
+      );
+
+    new Setting(containerEl)
       .setName("동기화가 쓴 페이지의 알림")
       .setDesc(
         "보내지 않으면 동기화가 고친 페이지 · @멘션 · 사람 속성으로 Notion 이 사람들에게 알림을 보내지 않습니다 — 볼트를 " +
@@ -217,6 +248,23 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
           .setValue(settings.notifications ?? DEFAULT_CONFIG.sync.notifications)
           .onChange(async (value) => {
             settings.notifications = value === "default" ? "default" : "silent";
+            await this.changeConnection();
+          });
+      });
+
+    new Setting(containerEl)
+      .setName("Notion 요금제")
+      .setDesc(
+        "Notion 은 요금제마다 1분에 받는 요청 수가 다릅니다(Free · Plus 180회, Business · Enterprise 600회). " +
+          "맞게 고르면 큰 동기화가 그만큼 빨라집니다. 실제보다 높게 고르면 Notion 이 잠시 요청을 막습니다.",
+      )
+      .addDropdown((dropdown) => {
+        dropdown.addOption("standard", "Free · Plus (기본)");
+        dropdown.addOption("business", "Business · Enterprise");
+        dropdown
+          .setValue(settings.notionPlan ?? DEFAULT_CONFIG.advanced.notionPlan)
+          .onChange(async (value) => {
+            settings.notionPlan = value === "business" ? "business" : "standard";
             await this.changeConnection();
           });
       });
@@ -354,6 +402,23 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
           .setValue(settings.preferMarkdownApi ?? DEFAULT_CONFIG.conversion.preferMarkdownApi)
           .onChange(async (value) => {
             settings.preferMarkdownApi = value;
+            await this.changeConnection();
+          }),
+      );
+
+    new Setting(containerEl)
+      .setName("Notion 마크다운 v2")
+      .setDesc(
+        "Markdown API 의 새 형식(v2)으로 주고받습니다(기본). Notion 은 옛 형식(v1)을 곧 받지 않습니다 — 노트는 어느 쪽이든 " +
+          "같게 받고 보냅니다. 끄면 옛 형식을 받는 옛 API 판으로 말합니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(
+            (settings.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion) === "v2",
+          )
+          .onChange(async (value) => {
+            settings.markdownVersion = value ? "v2" : "v1";
             await this.changeConnection();
           }),
       );
@@ -524,7 +589,7 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
         new SecretComponent(this.app, el)
           .setValue(connection.tokenSecret)
           .onChange(async (value) => {
-            connection.tokenSecret = value;
+            connection.tokenSecret = secretName(value);
             await this.changeConnection();
           }),
       );
@@ -712,4 +777,11 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
       .sort((a, b) => a.localeCompare(b));
     return current !== null && !folders.includes(current) ? [current, ...folders] : folders;
   }
+}
+
+/**
+ * 키체인 칸의 값 — Obsidian 1.16 부터 칸을 비우면 `null` 을 준다(그 전 타입은 `string`). 비운 칸은 «토큰 없음» 이다.
+ */
+function secretName(value: string | null): string {
+  return value ?? "";
 }

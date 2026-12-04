@@ -5,7 +5,7 @@ import { DiscoveryTooLargeError, isTrashedOrArchived } from "../notion/client.js
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { Config } from "../types/config.js";
 import type { LocalChange, RemoteChange, SyncRecord } from "../types/sync.js";
-import { throwIfAborted } from "../utils/abort.js";
+import { OperationAbortedError, throwIfAborted } from "../utils/abort.js";
 import { compactNotionId, normalizeNotionId, notionIdsEqual } from "../utils/id.js";
 import { getLogger } from "../utils/logger.js";
 import type { AbortLike } from "../utils/pool.js";
@@ -20,6 +20,11 @@ import { isDatabaseMode } from "./parent-mode.js";
 import { incrementalSearchSince } from "./pull-watermark.js";
 import {
   DELETION_SWEEP_CURSOR_META_KEY,
+  parseTrashedKept,
+  TRASH_SCAN_MAX_REQUESTS,
+  TRASH_SCAN_META_KEY,
+  TRASHED_KEPT_META_KEY,
+  trashScanStopAt,
   sweepBatch,
   trackedDescendants,
 } from "./deletion-sweep.js";
@@ -27,6 +32,7 @@ import { remoteDeletionChange, remotePresence } from "./remote-deletion.js";
 import { remoteStampOf, type RemotePageStamp } from "./remote-observation.js";
 import {
   ALL_DATABASES,
+  BLOCK_OWNERS_META_KEY,
   chooseRemoteScan,
   LAST_FULL_PULL_META_KEY,
   LAST_PULL_META_KEY,
@@ -34,6 +40,7 @@ import {
   serializePendingDatabases,
   type DatabasePullLedger,
   type DatabaseSelection,
+  parseJsonMeta,
   type RemoteScan,
 } from "./remote-scan.js";
 import type { RunObservation } from "./run-observation.js";
@@ -91,6 +98,10 @@ export class RemoteDetector {
   private _sweepCursor: string | null | undefined;
   // 이번 감지가 추적 중인 것을 모두 물었나 — 그러면 증분이어도 미룬 삭제가 없다.
   private _sweptAll = false;
+  // 이번 휴지통 검색을 시작한 때 — pull 이 마칠 때 적는다. undefined 면 검색하지 않았거나 실패했다.
+  private _trashScanAt: string | undefined;
+  // deleteSync 가 꺼져 있어 볼트에 남긴, Notion 휴지통의 추적 페이지(압축 id). null 이면 이번에 가르지 않았다.
+  private _trashedKept: Set<string> | null = null;
 
   constructor(
     private readonly config: Config,
@@ -232,6 +243,14 @@ export class RemoteDetector {
     this._rootChanged = scan.kind === "full";
     this._sweepCursor = undefined;
     this._sweptAll = false;
+    this._trashScanAt = undefined;
+    this._trashedKept = null;
+    // 블록 → 페이지 표는 실행을 넘어 둔다. `--force` 는 새로 묻는다 — 오래 둔 표를 다시 맞출 길이다.
+    if (!(scan.kind === "full" && scan.reason === "forced")) {
+      this.notionClient.importBlockOwners(
+        parseJsonMeta(this.stateDb.getMeta(BLOCK_OWNERS_META_KEY)),
+      );
+    }
     const detection =
       scan.kind === "full"
         ? { changes: await this.detectRemoteChanges(options.signal), databaseIds: null }
@@ -247,8 +266,9 @@ export class RemoteDetector {
   }
 
   /**
-   * 이번 감지가 보지 못하는 삭제를 차례로 몇 개씩 원격에 묻는다({@link sweepBatch}). Notion 은 지운 것을
-   * 목록으로 주지 않는다 — search · DB 조회 모두 휴지통을 돌려주지 않고 거르지도 못한다(ADR-044).
+   * 이번 감지가 보지 못하는 삭제를 찾는다. 먼저 휴지통 검색(`search` `filter:{in_trash:true}`, ADR-058)으로 지난 검색
+   * 뒤에 휴지통에 들어간 것만 확인하고, 차례로 몇 개씩 묻는 것({@link sweepBatch}, ADR-044)은 색인 지연 · 영구 삭제의
+   * 보정으로 남긴다. 2026-10-28 에는 최상위 `in_trash` 가 400 이었다 — `filter` 안에 두면 받는다(2026-12-04 실측).
    *
    * - 증분 → 추적 중인 페이지 · 행 모두가 차례에 든다. search 가 살아 있다고 보인 것은 뺀다.
    * - 전체 대조 → 조회 필터를 단 DB 의 행만. 나머지는 순회 · DB 조회가 가른다. 필터를 단 DB 는 조회에 없는
@@ -256,31 +276,35 @@ export class RemoteDetector {
    *
    * 지워진 페이지 아래의 추적 페이지는 차례와 상관없이 함께 묻는다 — 부모를 휴지통에 넣으면 그 아래도 모두
    * 휴지통이다(실측 2026-10-28). 삭제는 deleteSync 일 때만, 첫 pull 이 아닐 때만 가른다 — 전체 대조와 같다.
+   * deleteSync 가 꺼져 있으면 휴지통 검색에 든 것만 확인해 알린다({@link trashedKeptPaths}).
    */
   private async sweepDeletions(
     scan: RemoteScan,
     found: readonly RemoteChange[],
     signal?: AbortLike,
   ): Promise<RemoteChange[]> {
-    if (!this.config.sync.deleteSync || !this.stateDb.getMeta(LAST_PULL_META_KEY)) return [];
+    const startedAt = new Date().toISOString();
+    // 첫 pull 은 살아 있는 페이지만 받는다 — 그 전에 휴지통에 든 것은 볼트에 없다. 다음 휴지통 검색은 여기부터다.
+    if (!this.stateDb.getMeta(LAST_PULL_META_KEY)) {
+      this._trashScanAt = startedAt;
+      return [];
+    }
+    const deleteSync = this.config.sync.deleteSync;
     const records = this.stateDb.getAll();
-    const candidates =
-      scan.kind === "incremental" ? records : records.filter((r) => this.inFilteredDatabase(r));
-    const skip = new Set([...this._seenAlive, ...found.map((c) => compactNotionId(c.pageId))]);
-    const { batch, next, complete } = sweepBatch(
-      candidates,
-      this.stateDb.getMeta(DELETION_SWEEP_CURSOR_META_KEY) || null,
-      skip,
+    const byId = new Map(
+      records
+        .filter((r) => r.notionPageId !== null)
+        .map((r) => [compactNotionId(r.notionPageId!), r]),
     );
-    this._sweepCursor = next;
-    // 전체 대조는 나머지를 순회 · DB 조회가 가른다 — 여기서 «모두» 는 증분일 때만 뜻이 있다.
-    this._sweptAll = scan.kind === "incremental" && complete;
+    const skip = new Set([...this._seenAlive, ...found.map((c) => compactNotionId(c.pageId))]);
 
-    const deletions: RemoteChange[] = [];
     const gone = new Set<string>();
+    const asked = new Set<string>();
     const ask = async (record: SyncRecord): Promise<void> => {
       throwIfAborted(signal);
       const id = compactNotionId(record.notionPageId!);
+      if (asked.has(id)) return;
+      asked.add(id);
       try {
         if ((await remotePresence(this.notionClient, record.notionPageId!)).kind !== "gone") return;
       } catch (error) {
@@ -291,15 +315,88 @@ export class RemoteDetector {
         return;
       }
       gone.add(id);
-      deletions.push(remoteDeletionChange(record));
     };
-    for (const record of batch) await ask(record);
-    const asked = new Set(batch.map((r) => compactNotionId(r.notionPageId!)));
-    for (const record of trackedDescendants(records, gone)) {
-      const id = compactNotionId(record.notionPageId!);
-      if (!asked.has(id) && !skip.has(id)) await ask(record);
+    const mine = (record: SyncRecord): boolean =>
+      !deleteSync || scan.kind === "incremental" || this.inFilteredDatabase(record);
+    const askDescendants = async (): Promise<void> => {
+      for (const record of trackedDescendants(records, gone)) {
+        if (!skip.has(compactNotionId(record.notionPageId!)) && mine(record)) await ask(record);
+      }
+    };
+
+    // (1) 휴지통 검색 — 지난 검색 뒤에 휴지통에 들어간 것 · 지난번에 남겨 둔 것만 확인한다(ADR-058). deleteSync 가
+    //     꺼져 있어도 한다: 지우지는 않지만 알린다. 예전에는 Notion 에서 지운 노트가 pull · status 에 보이지 않다가 그 노트를
+    //     고쳐 push 할 때서야 실패했다(2026-12-04 감사 F3).
+    const kept = parseTrashedKept(this.stateDb.getMeta(TRASHED_KEPT_META_KEY));
+    let trashed = new Set<string>();
+    try {
+      const result = await this.notionClient.searchTrashedPages(
+        trashScanStopAt(this.stateDb.getMeta(TRASH_SCAN_META_KEY)),
+        TRASH_SCAN_MAX_REQUESTS,
+        signal,
+      );
+      trashed = new Set([...result.ids].map((id) => compactNotionId(id)));
+      // 다 받지 못했어도 기준 시각을 옮긴다 — 최신순이라 다음 pull 도 같은 앞부분만 받으며 영영 나아가지 못한다.
+      // 받지 못한 더 오래된 것은 차례(deleteSync) · 전체 대조가 가른다.
+      this._trashScanAt = startedAt;
+      if (!result.complete) {
+        getLogger().info(
+          `[Im-Nobsidian] Notion 휴지통이 커서 최근 ${result.ids.size}개만 확인함 — 나머지 삭제는 차례로 묻는다`,
+        );
+      }
+    } catch (error) {
+      if (error instanceof OperationAbortedError) throw error;
+      getLogger().warn(
+        `[Im-Nobsidian] Notion 휴지통을 검색하지 못함 — 이번에는 하나씩 묻는 차례로만 삭제를 찾는다: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
-    return deletions;
+    // 지울 때는 차례와 같은 몫만 묻는다 — 전체 대조는 순회 · DB 조회가 나머지를 가르므로, 여기서도 가르면 같은 삭제가 두 번
+    // 나온다. 알리기만 할 때(deleteSync 꺼짐)는 전체 대조도 지우지 않으므로 모두 묻는다.
+    for (const id of new Set([...trashed, ...kept])) {
+      const record = byId.get(id);
+      if (record && !skip.has(id) && mine(record)) await ask(record);
+    }
+    await askDescendants();
+
+    // (2) 차례 — 색인 지연 · 영구 삭제(휴지통 비우기)를 보정한다. 지울 때만 묻는다 — 알리기만 하는 삭제는 검색으로 충분하다.
+    //   - 증분 → 추적 중인 페이지 · 행 모두가 차례에 든다. search 가 살아 있다고 보인 것은 뺀다.
+    //   - 전체 대조 → 조회 필터를 단 DB 의 행만. 나머지는 순회 · DB 조회가 가른다.
+    if (deleteSync) {
+      const candidates =
+        scan.kind === "incremental" ? records : records.filter((r) => this.inFilteredDatabase(r));
+      const { batch, next, complete } = sweepBatch(
+        candidates,
+        this.stateDb.getMeta(DELETION_SWEEP_CURSOR_META_KEY) || null,
+        new Set([...skip, ...asked]),
+      );
+      this._sweepCursor = next;
+      // 전체 대조는 나머지를 순회 · DB 조회가 가른다 — 여기서 «모두» 는 증분일 때만 뜻이 있다.
+      this._sweptAll = scan.kind === "incremental" && complete;
+      for (const record of batch) await ask(record);
+      await askDescendants();
+    }
+
+    const goneRecords = [...gone].map((id) => byId.get(id)!).filter(Boolean);
+    if (!deleteSync) {
+      // 상태 DB 의 id 모양(하이픈)으로 둔다 — 경로를 그 id 로 찾는다.
+      this._trashedKept = new Set(goneRecords.map((record) => record.notionPageId!));
+      return [];
+    }
+    this._trashedKept = new Set();
+    return goneRecords.map((record) => remoteDeletionChange(record));
+  }
+
+  /**
+   * Notion 휴지통에 있지만 deleteSync 가 꺼져 있어 볼트에 남긴 노트의 경로 — 이번 감지가 가른 것. 가르지 않았으면 null.
+   */
+  trashedKeptPaths(): string[] | null {
+    if (this._trashedKept === null) return null;
+    return [...this._trashedKept]
+      .map((id) => this.stateDb.getByNotionId(id)?.obsidianPath)
+      .filter((path): path is string => typeof path === "string")
+      .sort();
   }
 
   /** 조회 필터(`pullFilter`)를 단 설정 DB 의 행인가. */
@@ -320,6 +417,15 @@ export class RemoteDetector {
     if (this._sweepCursor !== undefined) {
       this.stateDb.setMeta(DELETION_SWEEP_CURSOR_META_KEY, this._sweepCursor ?? "");
     }
+    if (this._trashScanAt !== undefined)
+      this.stateDb.setMeta(TRASH_SCAN_META_KEY, this._trashScanAt);
+    if (this._trashedKept !== null) {
+      this.stateDb.setMeta(TRASHED_KEPT_META_KEY, JSON.stringify([...this._trashedKept].sort()));
+    }
+    this.stateDb.setMeta(
+      BLOCK_OWNERS_META_KEY,
+      JSON.stringify(this.notionClient.exportBlockOwners()),
+    );
   }
 
   /**
@@ -347,8 +453,12 @@ export class RemoteDetector {
       // 그치지 않고 deleteSync 시 로컬 파일이 고아로 판정돼 지워진다(pullDatabase 는 이미
       // 전 소스를 훑어 그 행들을 정상 기록하므로, 같은 행을 한 경로는 만들고 다른 경로는
       // 지우는 진동이 된다). 열거 계약을 한 메서드로 모아 경로 간 비대칭을 없앤다.
+      // 제목 · 수정 시각만 본다 — 모든 속성을 실으면 Notion 이 행마다 수식 · 롤업을 계산한다.
       const allPages = await this.notionClient.queryAllDatabasePages(
         this.config.notion.databaseId!,
+        undefined,
+        undefined,
+        "title",
       );
       for (const page of allPages)
         titles.set(normalizeNotionId(page.id), this.notionClient.extractTitle(page));

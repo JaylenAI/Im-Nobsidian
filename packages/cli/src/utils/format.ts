@@ -207,6 +207,21 @@ export function restoredLines(paths: readonly string[] | undefined, dryRun = fal
 }
 
 /**
+ * Notion 휴지통에 있지만 볼트에 남긴 노트(ADR-058) — `sync.deleteSync` 가 꺼져 있어 지우지 않았다. 예전에는 아무 말이 없다가
+ * 그 노트를 고쳐 push 할 때서야 실패했다.
+ */
+export function trashedKeptLines(paths: readonly string[] | undefined): string[] {
+  if (!paths || paths.length === 0) return [];
+  return [
+    chalk.yellow(
+      `⚠ Notion 휴지통에 있는 노트 ${paths.length}개를 볼트에 남겨 두었습니다 — sync.deleteSync 가 꺼져 있습니다. ` +
+        "Notion 에서 되살리거나 볼트에서 지우세요:",
+    ),
+    ...pathLines(paths),
+  ];
+}
+
+/**
  * 상태 기록에 없던 같은 자리의 노트를 Notion 페이지와 다시 이은 것(P7) — 상태 DB 를 잃었거나 처음 잇는 볼트. 새로 받은 것으로
  * 세지 않는다. dry-run(`pending`)은 다시 이을 노트다 — 글을 받아 견주지 않아 글이 다른 노트는 실제 pull 에서 충돌로 남는다.
  */

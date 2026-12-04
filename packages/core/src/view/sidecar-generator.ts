@@ -1,5 +1,5 @@
 import type { BasePropertySchema, DatabaseViewsConfig, ViewConfig } from "../types/view.js";
-import { basesViewMappingOf, type BasesViewType } from "./base-file-generator.js";
+import { basesViewMappingOf, manualGroupOrder, type BasesViewType } from "./base-file-generator.js";
 import { translateNotionFilter } from "./notion-filter-translator.js";
 import { resolvePropertyName } from "./property-resolver.js";
 
@@ -229,7 +229,16 @@ export class SidecarGenerator {
     if (view.groupBy) {
       config["groupBy"] = view.groupBy;
       if (view.groupBy.hideEmptyGroups) noteDrop("hideEmptyGroups");
-      if (view.groupBy.sort === "manual") noteDrop("manualGroupOrder");
+      // 보드의 수동 차례는 칸반 groupOrder 로 옮긴다 — 옮기지 못하는 것만 알린다.
+      if (
+        view.groupBy.sort === "manual" &&
+        !(
+          view.type === "board" &&
+          manualGroupOrder(view.groupBy, groupProperty(view.groupBy, schema))
+        )
+      ) {
+        noteDrop("manualGroupOrder");
+      }
     }
     if (view.cover) config["cover"] = view.cover;
     if (view.coverSize) {
@@ -329,4 +338,13 @@ function sortKeys(value: unknown): unknown {
     return sorted;
   }
   return value;
+}
+
+/** 보기를 묶는 속성의 스키마 — 이름이 없으면 id 로 찾는다. */
+function groupProperty(
+  groupBy: { readonly propertyId: string; readonly propertyName?: string },
+  schema: Record<string, BasePropertySchema>,
+): BasePropertySchema | undefined {
+  const name = groupBy.propertyName ?? resolvePropertyName(groupBy.propertyId, schema);
+  return name === undefined ? undefined : schema[name];
 }

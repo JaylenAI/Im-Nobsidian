@@ -152,6 +152,8 @@ export class ConnectionEngine {
           settings.renameOnTitleChange ?? DEFAULT_CONFIG.sync.renameOnTitleChange,
         syncFiles: settings.syncFiles ?? DEFAULT_CONFIG.sync.syncFiles,
         createDatabases: settings.createDatabases ?? DEFAULT_CONFIG.sync.createDatabases,
+        metaStore: settings.metaStore ?? DEFAULT_CONFIG.sync.metaStore,
+        rowMoveColumns: settings.rowMoveColumns ?? DEFAULT_CONFIG.sync.rowMoveColumns,
         notifications: settings.notifications ?? DEFAULT_CONFIG.sync.notifications,
       },
       paths: {
@@ -166,10 +168,15 @@ export class ConnectionEngine {
         ...DEFAULT_CONFIG.conversion,
         preferMarkdownApi:
           settings.preferMarkdownApi ?? DEFAULT_CONFIG.conversion.preferMarkdownApi,
+        markdownVersion: settings.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion,
         // 받지 않으면 노트에 Notion 의 임시 주소가 남는다 — 그 주소는 한 시간 뒤 열리지 않는다.
         imageDownload:
           settings.downloadMedia === false ? "skip" : DEFAULT_CONFIG.conversion.imageDownload,
         ...(settings.timeZone ? { timeZone: settings.timeZone } : {}),
+      },
+      advanced: {
+        ...DEFAULT_CONFIG.advanced,
+        notionPlan: settings.notionPlan ?? DEFAULT_CONFIG.advanced.notionPlan,
       },
     };
 

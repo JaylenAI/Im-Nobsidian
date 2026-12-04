@@ -93,6 +93,8 @@ export class SidecarSchemaEdits {
       queryAllDatabasePages(
         databaseId: string,
         filter?: unknown,
+        from?: undefined,
+        properties?: readonly string[],
       ): Promise<ReadonlyArray<{ id: string; properties: Record<string, unknown> }>>;
       updatePageProperties(pageId: string, properties: Record<string, unknown>): Promise<unknown>;
     },
@@ -227,7 +229,9 @@ export class SidecarSchemaEdits {
       type === "select"
         ? { property: propertyId, select: { equals: from } }
         : { property: propertyId, multi_select: { contains: from } };
-    const rows = await this.notionClient.queryAllDatabasePages(databaseId, filter);
+    const rows = await this.notionClient.queryAllDatabasePages(databaseId, filter, undefined, [
+      propertyId,
+    ]);
     for (const row of rows) {
       let value: unknown;
       if (type === "select") {

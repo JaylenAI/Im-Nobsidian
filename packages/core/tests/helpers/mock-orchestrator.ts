@@ -140,7 +140,7 @@ export function mockDatabaseMeta(databaseId: string) {
 }
 
 export function createMockNotionClient() {
-  return {
+  const client = {
     createPage: vi.fn().mockResolvedValue({
       id: "page-id-123",
       last_edited_time: MOCK_REMOTE_EDITED,
@@ -215,9 +215,54 @@ export function createMockNotionClient() {
     updateDatabasePlacement: vi.fn().mockResolvedValue(undefined),
     updatePageMarkdownPartial: vi.fn().mockResolvedValue({}),
     searchRecentPages: vi.fn().mockResolvedValue([]),
+    searchTrashedPages: vi.fn().mockResolvedValue({ ids: new Set<string>(), complete: true }),
+    // search 로 DB 를 찾지 못하면 엔진은 페이지마다 자식 DB 를 읽는다 — 시험의 getChildDatabaseIds 목이 그대로 쓰인다.
+    searchAllDatabases: vi.fn().mockRejectedValue(new Error("목: DB search 없음")),
+    resolveBlockOwnerPage: vi.fn(async (blockId: string): Promise<string | null> => {
+      // 진짜 클라이언트처럼 블록 부모를 getBlock 으로 거슬러 오른다 — 시험의 getBlock 목이 그대로 쓰인다.
+      let id = blockId;
+      for (let i = 0; i < 10; i++) {
+        let parent: { type: string; page_id?: string; block_id?: string };
+        try {
+          const getBlock = (client as unknown as { getBlock?: (id: string) => Promise<unknown> })
+            .getBlock;
+          if (!getBlock) return null;
+          parent = ((await getBlock(id)) as { parent: typeof parent }).parent;
+        } catch {
+          return null;
+        }
+        if (parent?.type === "page_id") return parent.page_id ?? null;
+        if (parent?.type !== "block_id" || !parent.block_id) return null;
+        id = parent.block_id;
+      }
+      return null;
+    }),
+    prefetchBlockOwners: vi.fn().mockResolvedValue(undefined),
+    // 목은 블록 주인을 적어 두지 않는다 — 모두 모르는 블록이다.
+    unknownBlockOwners: vi.fn((ids: Iterable<string>) => [...new Set(ids)]),
+    getNestedChildDatabaseIds: vi.fn(async (pageId: string): Promise<string[]> => {
+      // 진짜 클라이언트처럼 블록 트리를 내려간다 — 시험의 getBlockTree 목이 그대로 쓰인다.
+      type Node = { id: string; type: string; children?: Node[] };
+      const ids: string[] = [];
+      const walk = (nodes: Node[]): void => {
+        for (const node of nodes) {
+          if (node.type === "child_database") ids.push(node.id);
+          if (node.children) walk(node.children);
+        }
+      };
+      walk(
+        (await (
+          client as unknown as { getBlockTree: (id: string) => Promise<Node[]> }
+        ).getBlockTree(pageId)) ?? [],
+      );
+      return ids;
+    }),
+    importBlockOwners: vi.fn(),
+    exportBlockOwners: vi.fn().mockReturnValue({}),
     searchRecentDataSources: vi.fn().mockResolvedValue([]),
     getBotUserId: vi.fn().mockResolvedValue(MOCK_BOT_USER_ID),
   };
+  return client;
 }
 
 export function createConfig(overrides?: Partial<Config>): Config {

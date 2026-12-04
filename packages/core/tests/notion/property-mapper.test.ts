@@ -245,6 +245,25 @@ describe("PropertyMapper", () => {
       expect(result.assignee).toEqual(["Alice", "Bob"]);
     });
 
+    // Notion-Version 2026-12-01: 이름 없는 사람은 `name: null` — 그 전에는 이메일이 이름 자리에 왔다.
+    it("이름 없는 사람은 이메일, 그것도 없으면 id", () => {
+      const result = mapper.fromNotionProperties({
+        assignee: {
+          type: "people",
+          people: [
+            { id: "user1", name: null, person: { email: "a@example.com" } },
+            { id: "user2", name: null },
+          ],
+        },
+        creator: {
+          type: "created_by",
+          created_by: { id: "user1", name: null, person: { email: "a@example.com" } },
+        },
+      });
+      expect(result.assignee).toEqual(["a@example.com", "user2"]);
+      expect(result.creator).toBe("a@example.com");
+    });
+
     it("created_by → 이름", () => {
       const result = mapper.fromNotionProperties({
         creator: { type: "created_by", created_by: { id: "user1", name: "Alice" } },
@@ -700,8 +719,13 @@ describe("PropertyMapper", () => {
           { id: "u-2", name: "동명이인" },
           { id: "u-3", name: "동명이인" },
           { id: "bot", name: null },
+          { id: "u-4", name: null, email: "noname@example.com" },
         ]),
       );
+      // 이름 없는 사람은 pull 이 이메일로 적는다.
+      expect(mapper.toNotionProperties({ who: "noname@example.com" }, "T").who).toEqual({
+        people: [{ object: "user", id: "u-4" }],
+      });
 
       expect(mapper.toNotionProperties({ who: ["홍길동", B] }, "T").who).toEqual({
         people: [

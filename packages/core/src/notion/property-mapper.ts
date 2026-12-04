@@ -101,13 +101,19 @@ export type PeopleResolver = (name: string) => string | null;
  * 손님(guest)은 목록에 없다 — API 가 돌려주지 않는다.
  */
 export function peopleResolverOf(
-  users: ReadonlyArray<{ readonly id: string; readonly name?: string | null }>,
+  users: ReadonlyArray<{
+    readonly id: string;
+    readonly name?: string | null;
+    readonly email?: string;
+  }>,
 ): PeopleResolver {
   const ids = new Map<string, string | null>();
   for (const user of users) {
-    const name = user.name?.trim();
-    if (!name) continue;
-    ids.set(name, ids.has(name) ? null : user.id);
+    // 이름 없는 사람은 pull 이 이메일로 적는다 — 그 이메일로도 찾는다.
+    for (const key of new Set([user.name?.trim(), user.email?.trim()])) {
+      if (!key) continue;
+      ids.set(key, ids.has(key) && ids.get(key) !== user.id ? null : user.id);
+    }
   }
   return (name) => ids.get(name.trim()) ?? null;
 }
@@ -736,7 +742,10 @@ export class PropertyMapper {
         return typeof time === "string" ? toWallTime(time, zone) : null;
       }
       case "people": {
-        return asArray<{ name?: string; id: string }>(prop.people).map((p) => p.name ?? p.id);
+        // 이름이 없으면 이메일 — 2026-12-01 부터 이름 없는 사람은 `name: null` 이다(그 전에는 이메일을 실었다).
+        return asArray<{ name?: string | null; id: string; person?: { email?: string } }>(
+          prop.people,
+        ).map((p) => p.name || p.person?.email || p.id);
       }
       case "files": {
         const files = asArray<{
@@ -790,8 +799,9 @@ export class PropertyMapper {
       }
       case "created_by":
       case "last_edited_by": {
-        const user = prop[prop.type] as { name?: string; id: string } | undefined;
-        return user?.name ?? user?.id ?? null;
+        const user = prop[prop.type] as
+          { name?: string | null; id: string; person?: { email?: string } } | undefined;
+        return user?.name || user?.person?.email || user?.id || null;
       }
       case "verification": {
         const v = prop.verification as { state: string } | undefined;

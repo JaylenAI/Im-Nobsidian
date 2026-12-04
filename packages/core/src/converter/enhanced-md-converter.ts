@@ -121,6 +121,7 @@ export function notionEnhancedToObsidian(
   // 재적용하지 않는다. NFM raw 형태에만 의존하므로 어떤 변환보다 앞서도 안전하다.
   result = convertToggleHeadings(result);
   result = convertSyncedBlockRef(result);
+  result = markQuoteAfterContainer(result);
   result = convertContainers(result);
   result = convertFencedCallouts(result);
   result = convertPageMentions(result);
@@ -148,6 +149,7 @@ export function notionEnhancedToObsidian(
   result = ensureCalloutContinuity(result);
   result = separateAdjacentCallouts(result);
   result = separateLazyContinuations(result);
+  result = result.replace(QUOTE_AFTER_CONTAINER_LINE_RE, "");
   // 목록 안 코드의 코드 줄을 펜스 깊이로 — 탭 기준 들여쓰기로 부모 목록 항목을 가린다(S-24).
   result = alignNestedCodeBodies(result);
   // 들여쓰기 클램프가 가장 마지막 — 위 변환기들은 모두 탭 기준 구조 들여쓰기를 전제로
@@ -1415,6 +1417,30 @@ function unescapePipes(content: string): string {
   }
 
   return result.join("\n");
+}
+
+/** 콜아웃 · 토글 바로 뒤의 인용을 가르는 자리 — 변환이 끝나면 빈 줄이 된다. */
+const QUOTE_AFTER_CONTAINER = "\uE00B";
+const QUOTE_AFTER_CONTAINER_LINE_RE = new RegExp(`^[\\t ]*${QUOTE_AFTER_CONTAINER}$`, "gm");
+
+/**
+ * 콜아웃 · 토글 바로 다음 줄이 같은 깊이의 인용(`> `)이면 그 사이에 자리 줄을 둔다. Notion v1 은 블록을 빈 줄 없이 잇는다 —
+ * 콜아웃을 `> [!note]` 로 바꾸면 뒤의 인용 줄이 콜아웃 본문에 붙고, 빈 줄로 띄워도 {@link ensureCalloutContinuity} 가 다시
+ * 이어 붙였다. 새 볼트가 Notion 의 인용 블록을 콜아웃 안으로 받고, 그 노트를 올리면 Notion 에서도 인용이 콜아웃에 들어갔다
+ * (2026-12-04 무작위 왕복 시험이 찾고 실 Notion 으로 확인).
+ */
+function markQuoteAfterContainer(content: string): string {
+  const lines = content.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    out.push(lines[i]!);
+    const end = /^([\t ]*)<\/(?:callout|details)>$/.exec(lines[i]!);
+    const next = lines[i + 1];
+    if (end && next !== undefined && next.startsWith(`${end[1]!}>`)) {
+      out.push(`${end[1]!}${QUOTE_AFTER_CONTAINER}`);
+    }
+  }
+  return out.join("\n");
 }
 
 /**

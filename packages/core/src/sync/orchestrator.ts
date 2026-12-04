@@ -1,3 +1,4 @@
+import { parseTrashedKept, TRASHED_KEPT_META_KEY } from "./deletion-sweep.js";
 import type {
   PushOptions,
   PushResult,
@@ -83,8 +84,12 @@ import { ChangeInspector } from "./change-inspector.js";
 import { ConflictWorkflow } from "./conflict-workflow.js";
 import { PagePusher } from "./page-pusher.js";
 import { PagePuller } from "./page-puller.js";
+import type { PreserveMarker } from "../types/convert.js";
+import { NotionMetaStore } from "./notion-meta-store.js";
+import { freshPullForm } from "../converter/sent-form.js";
 import { resolveNotionLinks } from "./notion-link-pass.js";
 import { notesWithResolvableWikilinks } from "./push-link-pass.js";
+import { orderByLinkTargets } from "./push-order.js";
 import { PullPlanner } from "./pull-planner.js";
 import { RemoteDetector, type RemoteDetection } from "./remote-detector.js";
 import { rerenderTargets } from "./rerender-targets.js";
@@ -153,6 +158,8 @@ export class SyncOrchestrator {
 
   // 페이지 모드의 DB 자동 발견 — 페이지 안의 DB 를 찾아 등록하고 받는다.
   private readonly discovery: DatabaseDiscovery;
+  /** 메타 DB(ADR-061) — 로컬에만 있는 표기를 Notion 에 두어 다른 볼트도 같은 꼴로 받는다. */
+  private readonly metaStore: NotionMetaStore;
 
   // 원격 페이지를 볼트에 받는다 — 새로 생긴 · 바뀐 · 지운 페이지, 충돌의 원격 렌더.
   private readonly puller: PagePuller;
@@ -327,6 +334,20 @@ export class SyncOrchestrator {
       config.notion.databases ?? [],
     );
     this.linkUpdater = new LinkUpdater(stateDb, vaultFs, outside);
+    this.metaStore = new NotionMetaStore(
+      notionClient,
+      stateDb,
+      isDatabaseMode(config) ? undefined : config.notion.rootPageId,
+      config.sync.metaStore,
+      (note, path) => {
+        const fresh = freshPullForm(pipeline, note, {
+          filePath: path,
+          parentMode: config.notion.parentMode,
+        });
+        return fresh === null || withoutBlankLines(fresh) !== withoutBlankLines(note);
+      },
+    );
+    this.databaseSyncer.useMetaStore(this.metaStore);
     this.puller = new PagePuller(
       config,
       stateDb,
@@ -342,6 +363,7 @@ export class SyncOrchestrator {
       this.detector,
       this.discovery,
       this.fileHandler,
+      this.metaStore,
     );
     this.pullPlanner = new PullPlanner(
       config,
@@ -380,6 +402,38 @@ export class SyncOrchestrator {
       this.pusher,
     );
     this.inspector = new ChangeInspector(stateDb, vaultFs, notionClient, this.planner, this.puller);
+  }
+
+  /**
+   * 보낸 노트를 메타 DB 에 적는다(ADR-061) — 보낸 그대로(`baseSnapshot`)와 보존 마커. 페이지와 DB 행. 실패해도 push 는 성공이다: Notion 의 글은 이미 갔고, 다른 볼트가 로컬 표기만 잃는다(로그).
+   */
+  private async recordMetaNotes(paths: ReadonlySet<string>): Promise<void> {
+    const notes: Array<{
+      pageId: string;
+      path: string;
+      note: string;
+      markers: PreserveMarker[];
+      row: boolean;
+    }> = [];
+    for (const path of paths) {
+      const record = this.stateDb.getByPath(path);
+      if (!record?.notionPageId || record.status !== "synced" || !record.baseSnapshot) continue;
+      if (
+        record.fileType !== "file" &&
+        record.fileType !== "folder-note" &&
+        record.fileType !== "db-row"
+      ) {
+        continue;
+      }
+      notes.push({
+        pageId: record.notionPageId,
+        path,
+        row: record.fileType === "db-row",
+        note: record.baseSnapshot.toString("utf-8"),
+        markers: this.stateDb.getPreserveMarkers(path),
+      });
+    }
+    await this.metaStore.record(notes);
   }
 
   /** 도는 작업 — 없으면 null(S-09). 부른 쪽이 겹칠 요청을 미리 거를 때 쓴다. */
@@ -765,6 +819,8 @@ export class SyncOrchestrator {
 
     // 이번 push 가 본문을 보낸 노트 — 링크 패스가 이 노트의 실패를 실패로 알린다.
     const pushedBodies = new Set<string>();
+    // 메타 DB 에 적을 노트 — 보낸 노트와 옮긴 노트(ADR-061).
+    const metaCandidates = new Set<string>();
     // 단건 변경을 적용하고 카운트를 올린다. 실패는 throw 로 호출자에 위임.
     // 보낸 것이 없으면 false — 읽기 전용 속성만 고친 행.
     const applyPushChange = async (change: LocalChange): Promise<boolean> => {
@@ -773,17 +829,20 @@ export class SyncOrchestrator {
           await this.pusher.pushCreate(change.path);
           counts.created++;
           pushedBodies.add(change.path);
+          metaCandidates.add(change.path);
           break;
         case "modified": {
           // 읽기 전용 속성만 고친 행은 보낸 것이 없다 — 고침으로 세지 않고 `readOnlySkipped` 로만 알린다.
           const sent = await this.pusher.pushUpdate(change.path);
           if (sent) counts.updated++;
           pushedBodies.add(change.path);
+          metaCandidates.add(change.path);
           return sent;
         }
         case "moved":
           await this.pusher.pushMove(change);
           counts.moved++;
+          metaCandidates.add(change.path);
           break;
         case "deleted": {
           const propagated = await this.pusher.pushDelete(change.path);
@@ -825,9 +884,28 @@ export class SyncOrchestrator {
       await this.pusher.convertPreparedFolders(leavingPaths(pushing), failed),
     );
     counts.moved += converted.size;
+    // 새 노트는 위키링크가 가리키는 새 노트부터 만든다 — 그래야 처음부터 멘션으로 올라가 한 번 더 보내지 않는다.
+    const firstRound = pushing.filter((c) => !pushedEarly.has(c.path) && !converted.has(c.path));
+    const { ordered, waitsFor } = orderByLinkTargets(
+      firstRound,
+      await this.newNoteContents(firstRound),
+    );
+    const finished = new Map<string, { promise: Promise<void>; resolve: () => void }>();
+    for (const path of new Set([...waitsFor.values()].flat())) {
+      let resolve!: () => void;
+      finished.set(path, { promise: new Promise<void>((r) => (resolve = r)), resolve });
+    }
     await runPool(
-      pushing.filter((c) => !pushedEarly.has(c.path) && !converted.has(c.path)),
-      firstAttempt,
+      ordered,
+      async (change) => {
+        // 기다리는 대상은 차례에서 앞서 이미 집어 갔다 — 끝나면(실패해도) 풀린다.
+        for (const target of waitsFor.get(change.path) ?? []) await finished.get(target)?.promise;
+        try {
+          await firstAttempt(change);
+        } finally {
+          finished.get(change.path)?.resolve();
+        }
+      },
       { concurrency: this.config.advanced.concurrency, signal: options?.signal },
     );
 
@@ -958,6 +1036,7 @@ export class SyncOrchestrator {
     }
 
     const uploadedFiles = await this.pushVaultFiles(failed);
+    await this.recordMetaNotes(metaCandidates);
 
     this.stateDb.setMeta("last_push_at", new Date().toISOString());
     this.stateDb.setMeta(LAST_SYNC_META_KEY, new Date().toISOString());
@@ -1275,6 +1354,7 @@ export class SyncOrchestrator {
         moveSkipped: relocated.skipped,
         relinked,
         excluded,
+        ...trashedKeptOf(this.detector.trashedKeptPaths()),
       };
     };
 
@@ -1692,6 +1772,7 @@ export class SyncOrchestrator {
       remoteMoves: [...moves.moved, ...renames.renamed, ...rowRenames.renamed],
       remoteMoveSkipped: [...moves.skipped, ...renames.skipped, ...rowRenames.skipped],
       remoteExcluded: [...exclusions.values()],
+      ...trashedKeptOf(this.trashedKeptFromState()),
     };
   }
 
@@ -1756,7 +1837,38 @@ export class SyncOrchestrator {
       pendingOperations: conflictRecords.length,
       lastSyncAt,
       lastFullScanAt: this.stateDb.getMeta(LAST_FULL_PULL_META_KEY),
+      ...trashedKeptOf(this.trashedKeptFromState()),
     };
+  }
+
+  /**
+   * 지난 pull 이 «Notion 휴지통에 있지만 볼트에 남긴» 것으로 적어 둔 노트(deleteSync 꺼짐) — 요청 없이 상태 메타에서 읽는다.
+   * 다음 pull 이 다시 확인해 되살린 것은 뺀다.
+   */
+  private trashedKeptFromState(): string[] | null {
+    if (this.config.sync.deleteSync) return null;
+    const kept = parseTrashedKept(this.stateDb.getMeta(TRASHED_KEPT_META_KEY));
+    if (kept.size === 0) return [];
+    // 기록의 id 모양(하이픈 유무)과 상관없이 고른다.
+    return this.stateDb
+      .getAll()
+      .filter((r) => r.notionPageId !== null && kept.has(compactNotionId(r.notionPageId)))
+      .map((r) => r.obsidianPath)
+      .sort();
+  }
+
+  /** 새로 만들 노트의 본문 — 만드는 차례를 정하는 데만 쓴다. 읽지 못한 노트는 빼고(차례만 바뀔 뿐이다). */
+  private async newNoteContents(changes: readonly LocalChange[]): Promise<Map<string, string>> {
+    const contents = new Map<string, string>();
+    for (const change of changes) {
+      if (change.type !== "created" || !change.path.toLowerCase().endsWith(".md")) continue;
+      try {
+        contents.set(change.path, await this.vaultFs.readFile(change.path));
+      } catch {
+        // 만들 때 다시 읽는다 — 거기서 실패가 알려진다.
+      }
+    }
+    return contents;
   }
 
   /**
@@ -1998,4 +2110,20 @@ function pushOperationOf(change: LocalChange): ProgressItem["operation"] {
     case "modified":
       return "update";
   }
+}
+
+/** 결과에 싣는 «Notion 휴지통에 있지만 볼트에 남긴 노트» — 없으면 싣지 않는다. */
+function trashedKeptOf(paths: readonly string[] | null): { remoteTrashed?: readonly string[] } {
+  return paths && paths.length > 0 ? { remoteTrashed: paths } : {};
+}
+
+/**
+ * 빈 줄을 뺀 글 — 메타 DB 에 둘지 가를 때 빈 줄 배치 · 끝 줄바꿈만 다른 노트는 같은 노트로 본다(ADR-061). 제목 뒤 빈 줄이
+ * 없는 노트처럼 흔한 차이라, 넣으면 거의 모든 노트가 push 마다 요청을 하나 더 쓴다.
+ */
+function withoutBlankLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .join("\n");
 }

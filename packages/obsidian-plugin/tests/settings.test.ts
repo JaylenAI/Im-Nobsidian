@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Setting, type StubControl } from "obsidian";
+import { DEFAULT_CONFIG } from "@im-nobsidian/core";
 import { ImNobsidianSettingTab } from "../src/settings.js";
 
 type Rows = typeof Setting.rows;
@@ -20,6 +21,7 @@ describe("ImNobsidianSettingTab (U-03)", () => {
       fullReconcileInterval?: number;
       downloadMedia?: boolean;
       preferMarkdownApi?: boolean;
+      markdownVersion?: string;
       syncFiles?: boolean;
       createDatabases?: boolean;
       notifications?: string;
@@ -351,9 +353,19 @@ describe("ImNobsidianSettingTab (U-03)", () => {
       expect(control("Notion 의 그림 받기").value).toBe(true);
       expect(row("Notion 의 그림 받기").desc).toContain("PDF 같은 파일은 꺼도 받습니다");
       expect(control("Notion Markdown API 쓰기").value).toBe(true);
+      expect(control("Notion 마크다운 v2").value).toBe(
+        DEFAULT_CONFIG.conversion.markdownVersion === "v2",
+      );
       await control("Notion 의 그림 받기").change(false);
       await control("Notion Markdown API 쓰기").change(false);
-      expect(plugin.settings).toMatchObject({ downloadMedia: false, preferMarkdownApi: false });
+      await control("Notion 마크다운 v2").change(true);
+      expect(plugin.settings).toMatchObject({
+        downloadMedia: false,
+        preferMarkdownApi: false,
+        markdownVersion: "v2",
+      });
+      await control("Notion 마크다운 v2").change(false);
+      expect(plugin.settings.markdownVersion).toBe("v1");
     });
 
     it("첨부 올리기 · DB 만들기 · 알림 — 없으면 CLI 기본값으로 보이고, 바꾸면 적는다", async () => {

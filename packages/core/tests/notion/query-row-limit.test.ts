@@ -83,7 +83,10 @@ describe("10,000건을 넘는 data source — 창을 나눠 끝까지 읽는다"
   let client: NotionClient;
   let internal: {
     databases: { retrieve: (args: unknown) => Promise<unknown> };
-    dataSources: { query: (args: unknown) => Promise<unknown> };
+    dataSources: {
+      query: (args: unknown) => Promise<unknown>;
+      retrieve: (args: unknown) => Promise<unknown>;
+    };
   };
 
   beforeEach(() => {
@@ -97,6 +100,26 @@ describe("10,000건을 넘는 data source — 창을 나눠 끝까지 읽는다"
     vi.spyOn(internal.databases, "retrieve").mockResolvedValue({
       data_sources: [{ id: "ds-1", name: "" }],
     } as never);
+    vi.spyOn(internal.dataSources, "retrieve").mockResolvedValue({
+      properties: { 이름: { id: "title", type: "title" }, 상태: { id: "st%3F", type: "status" } },
+    } as never);
+  });
+
+  // Notion-Version 2026-12-01 은 `filter_properties` 가 없으면 행에 제목만 싣는다.
+  it("행에 실을 속성 — 모두는 스키마의 id, 찾기만 하면 제목만", async () => {
+    const sent: unknown[] = [];
+    vi.spyOn(internal.dataSources, "query").mockImplementation((async (args: {
+      filter_properties?: string[];
+    }) => {
+      sent.push(args.filter_properties);
+      return { results: [], next_cursor: null };
+    }) as never);
+
+    await client.queryAllDatabasePages("db-1");
+    await client.queryAllDatabasePages("db-1", undefined, undefined, "title");
+    await client.queryAllDatabasePages("db-1", undefined, undefined, ["st%3F"]);
+
+    expect(sent).toEqual([["title", "st%3F"], ["title"], ["title", "st%3F"]]);
   });
 
   it("한도에 걸리면 만든 시각 차례로 다시 읽어 모든 행을 한 번씩 돌려준다", async () => {

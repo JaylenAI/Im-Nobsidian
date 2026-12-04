@@ -361,6 +361,11 @@ export interface PullResult {
   readonly remoteScan?: RemoteScanInfo;
   /** Notion 에서 옮긴 페이지를 볼트에서 옮긴 것(ADR-039) — dry-run 은 옮길 것. 없으면 옮긴 것이 없다. */
   readonly moved?: readonly RemoteMove[];
+  /**
+   * Notion 휴지통에 있지만 `sync.deleteSync` 가 꺼져 있어 볼트에 남긴 노트(ADR-058). 예전에는 아무 말이 없다가 그 노트를
+   * 고쳐 push 할 때서야 실패했다. 없으면 생략.
+   */
+  readonly remoteTrashed?: readonly string[];
   /** Notion 에서 옮겼지만 볼트에서 옮기지 않은 것과 그 까닭. */
   readonly moveSkipped?: readonly RemoteMoveSkip[];
   /** 옮기거나 이름을 바꾼 노트를 가리키던 링크를 고친 노트 — 없으면 고친 것이 없다. 이 연결이 보지 않는 노트는 볼트 맨 위 기준 경로다. */
@@ -439,6 +444,8 @@ export interface StatusResult {
   readonly remoteMoveSkipped?: readonly RemoteMoveSkip[];
   /** Notion 에 새로 생겼지만 뺀 자리에 놓일 것이라 다음 pull 이 받지 않을 페이지의 경로. `remoteChanges` 에서 뺐다. */
   readonly remoteExcluded?: readonly string[];
+  /** Notion 휴지통에 있지만 볼트에 남긴 노트(`sync.deleteSync` 꺼짐) — 지난 pull 이 확인한 것. 없으면 생략. */
+  readonly remoteTrashed?: readonly string[];
 }
 
 export interface FailedOperation {

@@ -436,7 +436,8 @@ describe("S-01 · S-02 DB 행 push — 속성은 속성으로, 바뀐 것만", (
 
     const rendered = await build().renderRemoteSnapshot(ROW_PATH);
 
-    expect(rendered).toContain("title: 과제 A");
+    // 파일 이름이 제목이면 `title:` 을 적지 않는다(F5).
+    expect(rendered).not.toContain("title:");
     expect(rendered).toContain("진척: 0.42");
     expect(rendered).toContain("상태: Not started");
     expect(rendered).not.toContain("0.5");

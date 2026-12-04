@@ -7,7 +7,7 @@
 - **목적**: Obsidian ↔ Notion 양방향 동기화 오픈소스 도구
 - **구조**: pnpm monorepo (core, cli, obsidian-plugin)
 - **언어**: TypeScript (strict mode), ESM only
-- **Node.js**: 20+
+- **Node.js**: 22.13+ (`engines` · SDK `@notionhq/client` 5.30+ 요구)
 
 ## 패키지 의존 관계
 
@@ -24,7 +24,7 @@ cli ──────────────→ @im-nobsidian/core
 ```bash
 pnpm install          # 의존성 설치
 pnpm build            # 전체 빌드
-pnpm test             # 전체 테스트
+pnpm test             # 전체 테스트 (한 번 돌고 끝남 · 감시는 test:watch)
 pnpm test:coverage    # 커버리지 포함 테스트
 pnpm lint             # 린트
 pnpm typecheck        # 타입 체크

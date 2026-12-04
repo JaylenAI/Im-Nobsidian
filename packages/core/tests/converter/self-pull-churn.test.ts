@@ -64,6 +64,16 @@ describe("push 직후 같은 볼트로 받기 — Notion 에서 같은 자리는
     expect(pull(`앞 문단\n${ref(B)}\n뒷 문단`, local)).toBe(local);
   });
 
+  it("글자로 올라간 `<details>` — 마크다운 v2 가 escape 해 돌려줘도 로컬 노트 그대로(2026-12-04 실측)", () => {
+    const local =
+      "앞 문단.\n\n<details><summary>접은 글</summary>\n\n안쪽 문단.\n\n</details>\n\n뒤 문단.\n";
+    // v2 가 돌려준 `\<details>` 를 v1 으로 옮긴 꼴(nfmV2ToV1).
+    const exported =
+      "앞 문단.\n\\<details\\>\\<summary\\>접은 글\\</summary\\>\n안쪽 문단.\n\\</details\\>\n뒤 문단.";
+
+    expect(pull(exported, local)).toBe(local);
+  });
+
   it("동기화 블록 참조 — 원본의 글이 바뀌었으면 받은 글", () => {
     const ref = (text: string) =>
       `<synced_block_reference url="https://app.notion.com/p/${A}#${BLOCK}">\n\t${text}\n</synced_block_reference>`;

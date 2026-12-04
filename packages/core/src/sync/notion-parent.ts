@@ -23,25 +23,7 @@ export async function extractParentId(
   return null;
 }
 
-async function resolveBlockToPageId(
-  notionClient: NotionClient,
-  blockId: string,
-): Promise<string | null> {
-  for (let i = 0; i < 10; i++) {
-    try {
-      const block = await notionClient.getBlock(blockId);
-      const bp = (
-        block as unknown as { parent: { type: string; page_id?: string; block_id?: string } }
-      ).parent;
-      if (bp.type === "page_id") return bp.page_id ?? null;
-      if (bp.type === "block_id" && bp.block_id) {
-        blockId = bp.block_id;
-        continue;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
+/** 블록을 품은 페이지 — 클라이언트의 블록 → 페이지 표를 함께 쓴다({@link NotionClient.resolveBlockOwnerPage}). */
+function resolveBlockToPageId(notionClient: NotionClient, blockId: string): Promise<string | null> {
+  return notionClient.resolveBlockOwnerPage(blockId);
 }

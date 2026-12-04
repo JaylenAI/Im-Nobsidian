@@ -130,6 +130,8 @@ const BASES_VIEW_TYPES: Readonly<Record<BasesViewType, string>> = {
   table: "table",
   cards: "gallery",
   list: "list",
+  // 보드는 묶는 속성(group_by)과 함께 만들어야 한다 — 그 요청 꼴을 실측하지 않아 카드(갤러리)로 만들고 알린다.
+  kanban: "gallery",
 };
 
 const URL_RE = /^https?:\/\/\S+$/;
@@ -433,6 +435,12 @@ function viewsOf(
         reason: `Notion 에 없는 보기 타입(${String(view.type)})`,
       });
       return;
+    }
+    if (basesType === "kanban") {
+      skipped.push({
+        what: `보기 ${name} 의 칸반 열`,
+        reason: "Notion 에는 갤러리로 만든다 — 보드로 바꾸려면 Notion 에서 보기 종류를 바꾸세요",
+      });
     }
     if (view.filters !== undefined) {
       skipped.push({

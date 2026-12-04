@@ -147,4 +147,22 @@ describe("threeWayMerge", () => {
     expect(result.merged).toContain("LOCAL-EDIT");
     expect(result.merged).toContain("REMOTE-EDIT");
   });
+
+  describe("같은 자리에 양쪽이 덧붙이기만 했으면 둘 다 둔다(P25)", () => {
+    it("노트 끝에 양쪽이 문단을 더하면 로컬 · 원격 차례로 — 문단 사이 빈 줄도 양쪽 것", () => {
+      const result = threeWayMerge("문단\n", "문단\n\n로컬\n", "문단\n\n원격\n");
+      expect(result).toMatchObject({ success: true, conflicts: [] });
+      expect(result.merged).toBe("문단\n\n로컬\n\n원격\n");
+    });
+
+    it("가운데 같은 자리에 덧붙인 줄의 같은 머리 줄은 한 번만", () => {
+      const result = threeWayMerge("a\nz", "a\n- 공통\n- 로컬\nz", "a\n- 공통\n- 원격\nz");
+      expect(result.merged).toBe("a\n- 공통\n- 로컬\n- 원격\nz");
+    });
+
+    it("한쪽이 고친 줄을 다른 쪽이 지웠으면 여전히 충돌이다 — 덧붙이기만 한 것이 아니다", () => {
+      const result = threeWayMerge("a\nb\nz", "a\nb 로컬\nz", "a\nz");
+      expect(result.success).toBe(false);
+    });
+  });
 });

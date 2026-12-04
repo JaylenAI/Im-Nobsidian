@@ -185,3 +185,33 @@ describe("ConfigManager", () => {
     });
   });
 });
+
+describe("요청 속도 설정 (0.23)", () => {
+  it("예전 rateLimitIntervalMs 는 버리고, 기본값이 아닌 값만 알린다 · 요금제 기본은 standard", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "nobsi-rate-"));
+    const previous = getLogger();
+    const warn = vi.fn();
+    setLogger({ ...previous, warn });
+    try {
+      const m = new ConfigManager(dir);
+      await m.init({ token: "ntn_test_rate", rootPageId: "page-id" });
+      const written = JSON.parse(await readFile(m.configPath, "utf-8"));
+      written.advanced = { ...written.advanced, rateLimitIntervalMs: 350 };
+      await writeFile(m.configPath, JSON.stringify(written), "utf-8");
+      const config = await new ConfigManager(dir).load();
+      expect(config.advanced).not.toHaveProperty("rateLimitIntervalMs");
+      expect(config.advanced.notionPlan).toBe("standard");
+      expect(warn).not.toHaveBeenCalled();
+
+      written.advanced.rateLimitIntervalMs = 1000;
+      await writeFile(m.configPath, JSON.stringify(written), "utf-8");
+      await new ConfigManager(dir).load();
+      expect(warn.mock.calls.map(([line]) => line)).toEqual([
+        expect.stringContaining("advanced.rateLimitIntervalMs"),
+      ]);
+    } finally {
+      setLogger(previous);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

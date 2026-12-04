@@ -98,17 +98,31 @@ export function fenceBarAbove(code: readonly string[]): string | null {
   return longest >= 3 ? "`".repeat(longest + 1) : null;
 }
 
+/** ``` 보다 긴 펜스 — 범위가 이미 분명한 코드다. */
+const LONG_FENCE_RE = /^[\t ]*(`{4,})[^`]*$/;
+
 function fenceMarks(lines: readonly string[]): FenceMark[] {
   const marks: FenceMark[] = [];
-  lines.forEach((line, i) => {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    // 긴 펜스로 감싼 코드는 건너뛴다 — Notion v1 은 늘 ``` 로 내보내지만 v2 는 코드 속 ``` 줄보다 긴 펜스를
+    // 낸다(ADR-059, 그 길이를 v1 글에 그대로 옮긴다). 그 안의 ``` 줄은 펜스가 아니라 코드다(CommonMark).
+    const long = LONG_FENCE_RE.exec(line);
+    if (long) {
+      const closeRe = new RegExp(`^[\\t ]*\`{${long[1]!.length},}[\\t ]*$`);
+      let k = i + 1;
+      while (k < lines.length && !closeRe.test(lines[k]!)) k++;
+      i = k;
+      continue;
+    }
     const open = OPEN_RE.exec(line);
     if (open && isNotionLanguage(open[2]!)) {
       marks.push({ line: i, indent: open[1]!, opens: true });
-      return;
+      continue;
     }
     const close = CLOSE_RE.exec(line);
     if (close) marks.push({ line: i, indent: close[1]!, opens: false });
-  });
+  }
   return marks;
 }
 

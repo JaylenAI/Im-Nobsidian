@@ -177,10 +177,12 @@ export class InterruptedSyncRecovery {
     databaseId: string,
     title: string,
   ): Promise<PageObjectResponse | null> {
-    const rows = await this.notionClient.queryAllDatabasePages(databaseId, {
-      property: "title",
-      title: { equals: title },
-    });
+    const rows = await this.notionClient.queryAllDatabasePages(
+      databaseId,
+      { property: "title", title: { equals: title } },
+      undefined,
+      "title",
+    );
     for (const row of rows) {
       if (this.stateDb.getByNotionId(row.id)) continue;
       if (isTrashedOrArchived(row)) continue;

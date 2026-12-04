@@ -1,15 +1,12 @@
 /**
- * 증분 pull 의 삭제 확인 — 추적 중인 페이지 · 행을 차례로 몇 개씩 원격에 묻는다.
+ * 원격 삭제를 찾는다 — 휴지통 검색으로 한 번에(ADR-058), 그리고 하나씩 묻는 차례로 보정한다.
  *
- * Notion 은 지운 것을 목록으로 주지 않는다(2026-10-28 실측, Notion-Version 2025-09-03): search 는 휴지통
- * 페이지를 돌려주지 않고 `in_trash` · `archived` 를 넣으면 400 이다. data source 조회도 같다. 자식을 휴지통에
- * 넣어도 부모의 수정 시각은 그대로다. 그래서 증분 pull 은 삭제를 보지 못했고, 전체 대조(기본 1시간)가 돌 때까지
- * 다른 볼트에 지운 노트가 남았다. 필터를 단 DB 의 행은 전체 대조도 가르지 않아 영영 남았다.
+ * 2026-10-28 에는 search 의 `in_trash` 거르개가 400 이라 페이지마다 물을 수밖에 없었다(ADR-044). 2026-12-04 실측으로
+ * 이제 200 이고, 요청 한 번에 휴지통 페이지를 최신순으로 돌려준다(지운 페이지의 하위 포함). 그래서 pull 마다 지난 검색
+ * 뒤에 휴지통에 들어간 것을 받아 추적 중인 것과 겹치는 것만 페이지 조회로 확인한다.
  *
- * 남는 길은 페이지마다 묻는 것뿐이다. 매번 모두 물으면 증분이 전체 대조만큼 비싸지므로 한 번에 몇 개만 묻고,
- * 다음 pull 이 이어서 묻는다({@link DELETION_SWEEP_CURSOR_META_KEY}). 작은 볼트는 pull 마다 모두 묻는다.
- * 지워진 페이지를 찾으면 그 아래 추적 페이지는 차례와 상관없이 이어서 묻는다 — 부모를 휴지통에 넣으면 자식 ·
- * 손자도 `in_trash` 다(같은 실측). 폴더 하나를 지운 것이 여러 pull 에 나뉘어 보이지 않게.
+ * 검색만 믿지 않는다 — 색인이 늦을 수 있고, 휴지통을 비워 영구 삭제한 페이지는 검색에 없다. 그래서 예전의 차례(pull 마다
+ * 추적 중인 것을 몇 개씩 묻기)를 보정으로 남긴다.
  */
 import type { SyncRecord } from "../types/sync.js";
 import { compactNotionId } from "../utils/id.js";
@@ -62,10 +59,11 @@ export function trackedDescendants(
 ): SyncRecord[] {
   const gone = new Set(goneIds);
   const out: SyncRecord[] = [];
+  if (gone.size === 0) return out;
   for (let grew = true; grew;) {
     grew = false;
     for (const record of records) {
-      if (record.notionPageId === null || record.notionParentId === null) continue;
+      if (record.notionPageId == null || record.notionParentId == null) continue;
       const id = idOf(record);
       if (gone.has(id) || !gone.has(compactNotionId(record.notionParentId))) continue;
       gone.add(id);
@@ -78,4 +76,40 @@ export function trackedDescendants(
 
 function idOf(record: SyncRecord): string {
   return compactNotionId(record.notionPageId!);
+}
+
+/** 마지막 휴지통 검색을 시작한 시각을 두는 상태 메타 키. */
+export const TRASH_SCAN_META_KEY = "trash_scan_at";
+
+/**
+ * Notion 휴지통에 있지만 `sync.deleteSync` 가 꺼져 있어 볼트에 남겨 둔 노트의 페이지 id(압축, JSON 배열) — 상태 확인 · 다음
+ * pull 이 계속 알린다. 페이지를 되살렸거나 볼트에서 지우면 빠진다.
+ */
+export const TRASHED_KEPT_META_KEY = "trashed_kept";
+
+/**
+ * 휴지통 검색을 이 시각보다 앞에서 멈춘다 — 지난 검색 시각에서 색인 지연만큼 당긴다. 그 사이에 휴지통에 들어갔지만 색인에
+ * 늦게 오른 페이지를 다음 검색이 놓치지 않는다(2026-12-04 실측: 넣은 뒤 30초 넘게 검색에 없었다).
+ */
+export const TRASH_SCAN_LAG_MS = 15 * 60 * 1000;
+
+/** 휴지통 검색 한 번이 쓰는 요청 수 상한 — 처음 보는 큰 휴지통에도 비용을 묶는다. 남은 것은 차례가 묻는다. */
+export const TRASH_SCAN_MAX_REQUESTS = 5;
+
+/** 지난 휴지통 검색 시각에서 이번 검색을 멈출 시각. 처음이면 null(최근 것부터 상한까지). */
+export function trashScanStopAt(lastScanAt: string | null): string | null {
+  const ms = lastScanAt === null ? NaN : Date.parse(lastScanAt);
+  return Number.isFinite(ms) ? new Date(ms - TRASH_SCAN_LAG_MS).toISOString() : null;
+}
+
+export function parseTrashedKept(raw: string | null): Set<string> {
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((id): id is string => typeof id === "string").map(compactNotionId))
+      : new Set();
+  } catch {
+    return new Set();
+  }
 }

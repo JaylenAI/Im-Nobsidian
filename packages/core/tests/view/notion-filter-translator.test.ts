@@ -69,6 +69,28 @@ describe("translateNotionFilter — 실제 볼트 필터", () => {
     });
   });
 
+  it("Notion-Version 2026-12-01 의 그룹 연산자 — 이름은 그룹으로만 찾는다", () => {
+    const withSameName: Record<string, BasePropertySchema> = {
+      ...SCHEMA,
+      상태: {
+        ...STATUS_PROP,
+        // 그룹과 같은 이름의 옵션 — `equals` 는 옵션, `group_equals` 는 그룹이다.
+        options: [...STATUS_PROP.options!, { id: "opt-5", name: "Complete", color: "red" }],
+      },
+    };
+    expect(
+      translate({ property: "BoM?", status: { group_equals: ["Complete"] } }, withSameName).node,
+    ).toBe('note["상태"] == "완료"');
+    expect(translate({ property: "BoM?", status: { equals: "Complete" } }, withSameName).node).toBe(
+      'note["상태"] == "Complete"',
+    );
+    expect(
+      translate({ property: "BoM?", status: { group_does_not_equal: "In progress" } }).node,
+    ).toEqual({
+      and: ['note["상태"] != "진행 중"', 'note["상태"] != "보류"'],
+    });
+  });
+
   it("옵션 id 가 없으면 그룹을 전개하지 못해 조건을 생략한다 (조용한 오역 금지)", () => {
     // 예전 클라이언트가 옵션 id 를 떨궜을 때의 상태 — 그룹→옵션 복원이 불가능하다.
     const noIds: Record<string, BasePropertySchema> = {

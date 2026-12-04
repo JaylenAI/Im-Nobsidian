@@ -5,12 +5,22 @@ import { DEFAULT_DOWNLOAD_TIMEOUT_MS } from "../utils/download-fetch.js";
 import { DEFAULT_ITEM_TIMEOUT_MS } from "../utils/deadline.js";
 import { NOTIFICATION_MODES, type NotificationMode } from "../notion/sdk-client.js";
 import { CONFLICT_STRATEGIES } from "./sync.js";
+import {
+  MARKDOWN_VERSIONS,
+  NOTION_PLANS,
+  type MarkdownVersion,
+  type NotionPlan,
+} from "../constants/notion-api.js";
 
 /** Notion 내부 통합 토큰의 머리 — 설정 검증과 CLI 의 입력 검사가 함께 읽는다. */
 export const NOTION_TOKEN_PREFIX = "ntn_";
 
 /** DB 의 제목 속성 이름 기본값 — Notion 이 새 DB 에 붙이는 이름. */
 export const DEFAULT_TITLE_PROPERTY = "Name";
+
+/** 행을 다른 DB 로 옮길 때 대상 DB 에 없는 속성 — Notion `pages.move` 의 `missing_properties`(SDK 5.34). */
+export const ROW_MOVE_COLUMNS = ["add", "omit"] as const;
+export type RowMoveColumns = (typeof ROW_MOVE_COLUMNS)[number];
 
 const DatabaseSyncSchema = z.object({
   databaseId: z.string(),
@@ -43,6 +53,13 @@ const DEFAULTS = {
     syncFiles: true,
     createDatabases: true,
     notifications: "silent" as NotificationMode,
+    /** 메타 DB(ADR-061) — 로컬에만 있는 표기를 Notion 에 두어 다른 볼트도 같은 꼴로 받는다. */
+    metaStore: true,
+    /**
+     * 행을 다른 DB 로 옮길 때 대상 DB 에 없는 속성(Notion `missing_properties`, Q6). add — 대상 DB 에 열을 더해 값을
+     * 지킨다(Notion 기본). omit — 열을 더하지 않는다(값은 Notion 이 숨겨 두고 원래 DB 로 되돌리면 다시 보인다).
+     */
+    rowMoveColumns: "add" as RowMoveColumns,
   },
   paths: {
     include: ["**/*"],
@@ -52,6 +69,7 @@ const DEFAULTS = {
   },
   conversion: {
     preferMarkdownApi: true,
+    markdownVersion: "v2" as MarkdownVersion,
     imageDownload: "immediate" as const,
   },
   advanced: {
@@ -59,7 +77,8 @@ const DEFAULTS = {
     timeoutMs: 30000,
     pageSize: BLOCK_CHILDREN_MAX,
     batchSize: BLOCK_CHILDREN_MAX,
-    rateLimitIntervalMs: 350,
+    notionPlan: "standard" as NotionPlan,
+    minRequestIntervalMs: 50,
     maxRetries: 5,
     retryBaseDelayMs: 1000,
     retryBackoffFactor: 2,
@@ -95,6 +114,12 @@ const RETIRED_SETTINGS: readonly {
     path: ["conversion", "preserveMarkers"],
     meant: (value) => value === false,
     note: "꺼도 바뀐 것이 없었습니다 — Notion 이 받지 못하는 기능은 늘 보존 마커로 남깁니다",
+  },
+  {
+    // 0.23 부터 요청 속도는 요금제의 60초 창 예산이 정한다. init 이 예전 기본값(350)을 적어 둔 파일이 많다.
+    path: ["advanced", "rateLimitIntervalMs"],
+    meant: (value) => value !== undefined && value !== 350,
+    note: "이제 쓰이지 않습니다 — 요청 속도는 advanced.notionPlan(요금제의 60초 창 예산)과 advanced.minRequestIntervalMs 가 정합니다",
   },
   {
     path: ["conversion", "frontmatterMapping"],
@@ -174,6 +199,8 @@ export const ConfigSchema = z.object({
     // 동기화가 만들고 고친 페이지가 알림을 보내나. silent 면 페이지 수정 · @멘션 · 사람 속성 알림을 보내지
     // 않는다 — 볼트를 새 워크스페이스로 올리면 사람 속성이 있는 행마다 그 사람에게 알림이 갔다.
     notifications: z.enum(NOTIFICATION_MODES).default(D.sync.notifications),
+    metaStore: z.boolean().default(D.sync.metaStore),
+    rowMoveColumns: z.enum(ROW_MOVE_COLUMNS).default(D.sync.rowMoveColumns),
   }),
   paths: z.object({
     include: z.array(z.string()).default(() => [...D.paths.include]),
@@ -184,6 +211,8 @@ export const ConfigSchema = z.object({
   }),
   conversion: z.object({
     preferMarkdownApi: z.boolean().default(D.conversion.preferMarkdownApi),
+    // Markdown API 의 판(ADR-059). v1 은 퇴역 중이다 — v2 는 API 경계에서 v1 으로 옮겨 같은 변환을 탄다.
+    markdownVersion: z.enum(MARKDOWN_VERSIONS).default(D.conversion.markdownVersion),
     imageDownload: z.enum(["immediate", "lazy", "skip"]).default(D.conversion.imageDownload),
     // 행 속성의 날짜시각을 적고 보낼 시간대(IANA 이름, 예: "Asia/Seoul"). 없으면 이 컴퓨터의 시간대.
     // Obsidian 날짜시각 속성에는 시간대가 없다 — pull 은 이 시간대의 시각으로 적고 push 는 이 시간대의
@@ -202,8 +231,10 @@ export const ConfigSchema = z.object({
     // 페이지네이션/블록 배치 (Notion API children append 상한 = 100)
     pageSize: z.number().min(1).max(BLOCK_CHILDREN_MAX).default(D.advanced.pageSize),
     batchSize: z.number().min(1).max(BLOCK_CHILDREN_MAX).default(D.advanced.batchSize),
-    // Rate limit 게이트 (요청 간 최소 간격, ms)
-    rateLimitIntervalMs: z.number().min(0).max(5000).default(D.advanced.rateLimitIntervalMs),
+    // 요청 한도 — 워크스페이스 요금제의 60초 창 예산(constants/notion-api.ts). Business · Enterprise 는 "business"
+    notionPlan: z.enum(NOTION_PLANS).default(D.advanced.notionPlan),
+    // 요청 사이 최소 간격(ms) — 창 예산 안에서도 한꺼번에 쏟지 않게
+    minRequestIntervalMs: z.number().min(0).max(5000).default(D.advanced.minRequestIntervalMs),
     // API 재시도 (지수 백오프: retryBaseDelayMs * retryBackoffFactor^attempt)
     maxRetries: z.number().min(0).max(10).default(D.advanced.maxRetries),
     retryBaseDelayMs: z.number().min(100).max(10000).default(D.advanced.retryBaseDelayMs),

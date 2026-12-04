@@ -63,7 +63,10 @@ describe("DB 한 번 받기 (ADR-027)", () => {
     expect(retrieve).toHaveBeenCalledTimes(1);
     expect(dsRetrieve).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenCalledTimes(1);
-    expect(query).toHaveBeenCalledWith(expect.objectContaining({ data_source_id: "ds-1" }));
+    // 받은 스키마의 속성 id 를 모두 실어 묻는다 — Notion-Version 2026-12-01 은 말하지 않으면 제목만 준다.
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ data_source_id: "ds-1", filter_properties: ["title", "s"] }),
+    );
   });
 
   it("하이픈 유무가 달라도 같은 DB 를 받은 것으로 본다", async () => {
@@ -102,6 +105,8 @@ describe("DB 한 번 받기 (ADR-027)", () => {
     expect(meta.dataSources).toEqual([]);
     // data source 를 읽지 못하면 DB 객체의 속성으로 — 제목 · 스키마를 잃지 않는다.
     expect(meta.properties).toEqual({ Name: { id: "title", type: "title" } });
-    expect(query).toHaveBeenCalledWith(expect.objectContaining({ data_source_id: DB }));
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ data_source_id: DB, filter_properties: ["title"] }),
+    );
   });
 });

@@ -23,6 +23,8 @@
     "renameOnTitleChange": false, // Notion 에서 바꾼 제목으로 파일 이름 바꾸기
     "syncFiles": true, // 볼트 첨부를 폴더 페이지에 올리기
     "createDatabases": true, // DB 정의 파일이 있는 폴더를 Notion DB 로 만들기
+    "metaStore": true, // 로컬에만 있는 표기를 메타 DB 에 두어 다른 볼트도 같은 꼴로 받기
+    "rowMoveColumns": "add", // "add" | "omit" — 행을 다른 DB 로 옮길 때 대상 DB 에 열 더하기
     "notifications": "silent", // "silent" | "default"
   },
   "paths": {
@@ -33,12 +35,14 @@
   },
   "conversion": {
     "preferMarkdownApi": true, // Notion Markdown API 사용 (권장)
+    "markdownVersion": "v2", // "v2" | "v1" — Markdown API 의 판 · Notion-Version(ADR-059 · 060)
     "imageDownload": "immediate", // "immediate" | "skip" ("lazy" 는 "skip" 과 같다)
     // "timeZone": "Asia/Seoul", // DB 날짜시각의 시간대 — 없으면 이 컴퓨터의 시간대
   },
   "advanced": {
     "concurrency": 3, // 동시에 기다리는 API 요청 수
-    "rateLimitIntervalMs": 350, // 요청 사이 최소 간격 (ms)
+    "notionPlan": "standard", // "standard"(Free · Plus) | "business"(Business · Enterprise) — 분당 요청 한도
+    "minRequestIntervalMs": 50, // 요청 사이 최소 간격 (ms)
     "maxRetries": 5, // API 재시도 횟수
     "timeoutMs": 30000, // API 타임아웃 (ms)
     // 그 밖의 값은 아래 「Advanced Settings」 — 보통 바꿀 일이 없다
@@ -113,7 +117,8 @@ https://www.notion.so/My-Page-abc123def456...
 - `"manual"` — 충돌로 표시하고 노트는 그대로 둔다 — `nobsi resolve` · 플러그인 사이드바에서 고른다 (기본값)
 - `"merge"` — 서로 다른 줄을 고쳤으면 지난 동기화 사본을 공통 조상으로 3-way 병합해 볼트에 쓰고(sync 는 같은 실행에서
   Notion 에 올린다 · pull 은 다음 push 가 올린다), 같은 줄을 고쳤으면 manual 처럼 충돌로 남긴다. 노트에 충돌 표시를
-  넣지 않는다. 플러그인 설정의 「다른 줄을 고친 충돌은 합치기」
+  넣지 않는다. 같은 자리에 양쪽이 덧붙이기만 했으면(노트 끝에 한 문단씩) 로컬 · 원격 차례로 둘 다 둔다(ADR-062).
+  frontmatter 는 키마다 합치고 값이 같은 키는 로컬에 적은 모양(`[a, b]` · 따옴표 · 주석)을 둔다. 플러그인 설정의 「다른 줄을 고친 충돌은 합치기」
 - `"duplicate"` — 양쪽 버전을 모두 보존 (`노트.conflict.md` 사본 생성 — 이 사본은 Notion 에 올리지 않습니다.
   올리려면 이름을 바꾸세요)
 
@@ -166,6 +171,29 @@ DB 모드 볼트 맨 위의 파일(Notion 의 DB 는 본문이 없어 실을 자
 
 `true`(기본값) — DB 정의 파일(`<폴더>.notion.json` 사이드카)이 있는 새 폴더를 push 가 Notion DB 로 만들고 그 안의 노트를 행으로
 올립니다(ADR-036 · 037). `false` 면 그 폴더를 보통 폴더 페이지로 올립니다.
+
+### metaStore
+
+`true`(기본값) — 주석(`%%…%%` · `<!--…-->`) · 콜아웃 접힘과 종류 별칭 · `<details>` · `<mark>` · frontmatter 의 한 줄 목록 · 표 정렬 ·
+코드 언어 별칭(`js`) · 목록 들여쓰기처럼 Notion 에 담기지 않는 표기를 동기화 루트 바로 아래 DB 「_im-nobsidian」 의 행에 둡니다(ADR-061).
+다른 기기 · 볼트가 그 노트를 처음 받거나, 마지막 동기화 뒤 고치지 않은 노트를 다시 받을 때 그 표기가 함께 옵니다.
+
+- 받으면 달라지는 노트만 적습니다 — 보낸 글을 노트 없이 받아 보고 견줍니다. 빈 줄 배치 · 끝 줄바꿈만 다른 노트는 적지 않습니다
+- 적는 노트는 올릴 때 요청이 하나 늘어납니다. 바꾸지 않은 노트는 다시 적지 않습니다
+- 로컬에서 고친 노트는 로컬 노트로 되살립니다 — 메타 노트가 덮지 않습니다
+- 첨부 이름(`red.png` 와 받은 `red-<해시>.png`)은 볼트마다 달라 그 임베드는 되살리지 않습니다
+- 그 DB 를 Notion 에서 지우면 표기만 잃습니다 — 다음 push 가 새로 만듭니다. 페이지 모드에서만 씁니다
+
+`false` 면 만들지도 읽지도 않습니다.
+
+### rowMoveColumns
+
+행 노트를 다른 DB 폴더로 옮기면 push 가 Notion 에서도 그 행을 대상 DB 로 옮깁니다(ADR-047). 옮긴 행의 속성 가운데 대상 DB 에 없는 것은:
+
+- `"add"`(기본값) — 대상 DB 에 열로 더합니다(Notion 기본). `push --dry-run` 이 더해질 열을 알립니다
+- `"omit"` — 열을 더하지 않습니다. 그 값은 Notion 이 숨겨 두고, 원래 DB 로 되돌리면 다시 보입니다(ADR-064)
+
+플러그인 설정 「행을 옮길 때 대상 DB 에 열 더하기」.
 
 ### notifications
 
@@ -261,6 +289,15 @@ Pull 시 이미지가 저장될 폴더명. 볼트 루트 기준 상대 경로입
 
 `true` 여도 Markdown API 로 받지 못한 페이지는 블록 API 로 받습니다.
 
+### markdownVersion
+
+Markdown API 의 판 — `"v2"`(기본값) · `"v1"`. 판이 Notion-Version 도 정합니다: `v2` 는 `2026-12-01`, `v1` 은 v1 을 받는 마지막 판
+`2025-09-03`(ADR-060). Notion 은 v1 을 퇴역시키는 중이라 `v1` 은 v2 가 맞지 않을 때 되돌리는 자리입니다.
+v2 는 받을 때 v1 모양으로 옮기고 보낼 때 다시 v2 로 옮기므로(ADR-059) 노트는 어느 쪽이든 같게 받고 보냅니다. v2 에서는 북마크의 주소 ·
+캡션이 마크다운에 함께 와서 북마크를 블록으로 따로 읽지 않습니다. 플러그인은 설정의 「Notion 마크다운 v2」 입니다.
+
+`2026-12-01` 에서 DB 의 `pullFilter` 에 status 그룹(`To-do` 처럼)을 `equals` 로 적었으면 Notion 이 거절합니다 — `group_equals` 로 적습니다.
+
 ### imageDownload
 
 - `"immediate"`(기본값) — pull 때 Notion 에 올린 그림을 `attachments` 폴더로 받아 노트에 `![[…]]` 로 적습니다
@@ -284,15 +321,21 @@ DB 의 날짜시각 속성을 적고 보낼 시간대(IANA 이름, 예: `"Asia/S
 ### concurrency
 
 동시에 응답을 기다리는 요청 수(기본 3) — 느린 요청 하나 뒤에 다른 요청이 줄 서지 않게 합니다. 요청이 **나가는 빠르기**는
-`rateLimitIntervalMs` 가 정합니다. 칸을 늘려도 초당 요청 수는 늘지 않습니다(0.16 부터 — 그 전에는 칸 수만큼 한꺼번에 나가
+`notionPlan` · `minRequestIntervalMs` 가 정합니다. 칸을 늘려도 초당 요청 수는 늘지 않습니다(0.16 부터 — 그 전에는 칸 수만큼 한꺼번에 나가
 기본값이 초당 8회 남짓이 되었고, 큰 볼트의 첫 동기화가 429 를 거듭 맞았습니다).
 
-### rateLimitIntervalMs
+### notionPlan · minRequestIntervalMs
 
-요청이 나가는 최소 간격(ms, 기본 350 — 분당 약 171회). Notion 의 한도는 2026-09-09 부터 60초 고정 창에 Business · Enterprise
-분당 600회, 그 밖의 플랜 분당 180회입니다. 기본값은 모든 플랜에 맞춘 값입니다. Business 이상 워크스페이스라면 `120`(분당 500회)
-쯤으로 낮춰 큰 볼트의 첫 동기화를 줄일 수 있습니다 — Business 워크스페이스에서는 실측하지 않았습니다. 429 가 자주 보이면 이
-값을 올리세요.
+요청 빠르기는 Notion 의 한도를 따릅니다 — 60초 창에 Business · Enterprise 600회, 그 밖의 플랜 180회(2026-09-09 부터, 창 안에서는
+몰아 보내도 됩니다. 2026-12-04 실측: 180회까지 통과, 181번째 429).
+
+- `notionPlan`(기본 `"standard"`) — 워크스페이스의 요금제. 최근 60초에 보낸 요청이 한도의 95%(171 · 570)에 닿으면 창이 풀릴 때까지
+  기다립니다. Business · Enterprise 워크스페이스는 `"business"` 로 바꾸면 큰 볼트의 첫 동기화가 빨라집니다 — Business 워크스페이스에서는
+  실측하지 않았습니다. 플러그인은 설정의 「Notion 요금제」 입니다
+- `minRequestIntervalMs`(기본 50, 0–5000) — 요청 사이 최소 간격. 한도 안에서도 한 번에 몰리지 않게 띄웁니다. 429 가 보이면 올리세요
+
+0.23 전에는 `rateLimitIntervalMs`(기본 350)가 요청마다 350ms 를 띄웠습니다. 응답을 기다리는 시간이 이미 0.3–0.4초라 작은 동기화도
+한도의 절반 빠르기로 나갔습니다. 이 키는 0.23 부터 읽지 않습니다 — 350 이 아닌 값을 적어 두었으면 경고합니다.
 
 ### maxRetries · retryBaseDelayMs · retryBackoffFactor
 
@@ -315,7 +358,7 @@ API 실패 시 재시도 횟수(기본 5, 0–10)와 그 사이 대기. 대기�
 ### mediaConcurrency · mediaMaxRetries · mediaRetryBaseMs · fileConcurrency
 
 그림 · 미디어를 동시에 받는 수(기본 3), 받기 시도 수(기본 3, 0 은 1 로 본다)와 다시 받기 전 대기(기본 1000ms × 몇 번째 재시도인지), 첨부를 동시에 올리고
-받는 수(기본 2). 모두 최대 10. 늘려도 API 요청 빠르기는 `rateLimitIntervalMs` 가 정합니다.
+받는 수(기본 2). 모두 최대 10. 늘려도 분당 요청 수는 `notionPlan` 의 한도를 넘지 않습니다.
 
 ### maxFileSizeBytes
 

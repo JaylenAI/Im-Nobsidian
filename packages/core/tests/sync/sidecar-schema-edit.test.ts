@@ -381,10 +381,13 @@ describe("push — 고친 사이드카의 속성을 Notion DB 에", () => {
 
     const retried = await build().push();
     expect(retried.failed).toEqual([]);
-    expect(notion.queryAllDatabasePages).toHaveBeenLastCalledWith(compactNotionId(DB_ID), {
-      property: "p5",
-      multi_select: { contains: "B" },
-    });
+    // 옮길 속성만 행에 싣는다.
+    expect(notion.queryAllDatabasePages).toHaveBeenLastCalledWith(
+      compactNotionId(DB_ID),
+      { property: "p5", multi_select: { contains: "B" } },
+      undefined,
+      ["p5"],
+    );
     expect(notion.updatePageProperties).toHaveBeenLastCalledWith("row-1", {
       p5: { multi_select: [{ name: "A" }, { name: "BB" }] },
     });

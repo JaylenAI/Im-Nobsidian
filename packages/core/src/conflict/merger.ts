@@ -30,6 +30,7 @@ interface Hunk {
  *      - local 결과 == base       → local 미변경 → remote 채택
  *      - remote 결과 == base      → remote 미변경 → local 채택
  *      - local 결과 == remote 결과 → 동일 변경 → 한쪽 채택
+ *      - 양쪽이 같은 자리에 덧붙이기만 함 → 둘 다(로컬 먼저) — 지운 줄이 없어 잃는 것이 없다
  *      - 그 외                     → 충돌 (양쪽이 같은 구간을 다르게 변경)
  *
  * 핵심은 hunk 의 base 구간이 **실제로 겹칠 때만** 충돌로 본다는 점이다. 서로 다른(인접
@@ -89,6 +90,10 @@ export function threeWayMerge(base: string, local: string, remote: string): Merg
       merged.push(...localRegion); // remote 미변경 → local 채택
     } else if (arraysEqual(localRegion, remoteRegion)) {
       merged.push(...localRegion); // 동일 변경
+    } else if (baseRegion.length === 0) {
+      // 같은 자리에 양쪽이 덧붙이기만 했다 — 지운 것이 없어 둘 다 둔다(로컬 먼저). 노트 끝에 양쪽이 한 줄씩
+      // 적는 일이 흔하고, 어느 쪽도 잃지 않는다. 같은 머리 · 꼬리 줄은 한 번만.
+      merged.push(...unionOfInsertions(localRegion, remoteRegion));
     } else {
       conflicts.push({ localLines: localRegion, remoteLines: remoteRegion });
       merged.push("<<<<<<< LOCAL");
@@ -207,6 +212,31 @@ function lcsMatches(a: string[], b: string[]): Array<[number, number]> {
   }
 
   return matches;
+}
+
+/**
+ * 두 삽입을 하나로 — 같은 앞 줄 · 뒤 줄은 한 번, 그 사이에 로컬 · 원격 차례로. 빈 줄은 겹쳐도 양쪽 것을 둔다 —
+ * 하나로 줄이면 두 문단이 한 문단으로 붙는다.
+ */
+function unionOfInsertions(local: string[], remote: string[]): string[] {
+  const same = (a: string | undefined, b: string | undefined) =>
+    a === b && a !== undefined && a !== "";
+  let head = 0;
+  while (head < local.length && head < remote.length && same(local[head], remote[head])) head++;
+  let tail = 0;
+  while (
+    tail < local.length - head &&
+    tail < remote.length - head &&
+    same(local[local.length - 1 - tail], remote[remote.length - 1 - tail])
+  ) {
+    tail++;
+  }
+  return [
+    ...local.slice(0, head),
+    ...local.slice(head, local.length - tail),
+    ...remote.slice(head, remote.length - tail),
+    ...local.slice(local.length - tail),
+  ];
 }
 
 function arraysEqual(a: string[], b: string[]): boolean {

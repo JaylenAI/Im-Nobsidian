@@ -1,0 +1,360 @@
+import { createHash } from "node:crypto";
+import { isCalloutAlias } from "../converter/callout-types.js";
+import { isNotionObjectNotFound, type NotionClient } from "../notion/client.js";
+import type { IStateDB } from "../state/state-db-interface.js";
+import type { PreserveMarker } from "../types/convert.js";
+import { compactNotionId } from "../utils/id.js";
+import { getLogger } from "../utils/logger.js";
+import { mapOutsideCodeFences } from "../utils/md-regions.js";
+
+/**
+ * 메타 DB(ADR-061) — 노트를 올린 볼트만 아는 것을 Notion 에 둔다. 두 번째 볼트가 처음 받는 노트에도 로컬 표기
+ * (주석 · 콜아웃 접힘 · 별칭 · `<details>` · `<mark>` · frontmatter 목록 모양)와 보존 마커(표 정렬 …)가 되살아난다.
+ *
+ * 같은 볼트는 받기 직전의 노트와 상태 DB 의 보존 마커로 되살린다(`restoreLocalForm` · `CommentRestorer`). 다른 볼트는 그
+ * 둘이 없어 정준형으로 받았다(2026-12-04 감사 F4). 올린 노트를 동기화 루트 아래 DB 의 행 하나에 두고, 받을 노트가 없거나
+ * 마지막 동기화 뒤 고치지 않았으면 그 행을 「받기 직전의 노트」 로 쓴다. 되살리기는 보낼 꼴이 받은 글과 같은 자리만
+ * 로컬 글로 두므로, 행이 Notion 보다 오래돼도 Notion 의 글을 잃지 않는다.
+ *
+ * 행은 로컬에만 있는 것이 든 노트만 쓴다 — 모든 노트를 쓰면 push 요청이 두 배가 된다. 행이 있던 노트에서 그것이
+ * 없어지면 행의 노트를 비운다.
+ */
+
+/** 메타 DB 의 제목 — 볼트마다 이 이름으로 찾고, DB 발견은 이 DB 를 볼트로 받지 않는다. */
+export const META_DB_TITLE = "_im-nobsidian";
+
+/** 행의 속성 이름. 제목은 페이지 id(하이픈 없이)다. */
+const NOTE_PROPERTY = "note";
+const MARKERS_PROPERTY = "markers";
+
+/** rich text 조각 하나의 글자 수 상한(2,000)보다 조금 작게 — 서로게이트 짝을 가르지 않으려 한 글자를 남긴다. */
+const CHUNK = 1_990;
+/** rich text 하나의 조각 수 상한. 넘는 노트(약 20만 자)는 행을 쓰지 않는다. */
+const MAX_CHUNKS = 100;
+
+/** 행을 마지막으로 읽은 시각(`sync_metadata`) — 다음 pull 은 그 뒤 고친 행만 읽는다. */
+const READ_AT_META_KEY = "meta_store_read_at";
+/** 이 볼트가 아는 행 — 페이지 id → 행 id · 쓴 글의 해시. */
+const ROWS_META_KEY = "meta_store_rows";
+/** 이 볼트가 찾은 메타 DB. */
+const DB_META_KEY = "meta_store_db";
+/** 행 읽기를 겹쳐 읽는 폭 — Notion 의 수정 시각은 분 단위로 내려온다. */
+const READ_OVERLAP_MS = 15 * 60_000;
+
+/**
+ * 로컬 표기를 되살릴 노트 — 로컬 노트가 없거나 마지막 동기화 뒤 고치지 않았으면 메타 노트(ADR-061). 로컬에서 고친 노트는
+ * 로컬 노트로 — 고친 것을 덮지 않는다.
+ */
+export async function formSourceOf(
+  store: NotionMetaStore | undefined,
+  pageId: string,
+  local: string | undefined,
+  syncedHash: string | null,
+  computeHash: (text: string) => string,
+): Promise<MetaNote | undefined> {
+  if (!store) return undefined;
+  if (local !== undefined && (syncedHash === null || computeHash(local) !== syncedHash)) {
+    return undefined;
+  }
+  return store.noteFor(pageId);
+}
+
+/** 받기에 쓸 것 — 노트를 올린 볼트의 노트와 보존 마커. */
+export interface MetaNote {
+  readonly note: string;
+  readonly markers: PreserveMarker[];
+}
+
+interface RowRef {
+  readonly rowId: string;
+  readonly hash: string;
+}
+
+type MetaClient = Pick<
+  NotionClient,
+  | "findChildDatabase"
+  | "createDatabase"
+  | "createPage"
+  | "updatePageProperties"
+  | "queryAllDatabasePages"
+>;
+
+/**
+ * 받으면 달라지는 로컬 표기가 노트에 있는가 — 코드 밖에서 본다. 이것이 없고 보존 마커도 없으면 다른 볼트가 받은 노트가
+ * 같은 꼴이라 행을 쓰지 않는다.
+ */
+export function hasLocalOnlyForm(note: string): boolean {
+  // frontmatter 의 한 줄 목록(`tags: [a, b]`) — 받으면 줄마다 쓴다.
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(note)?.[1];
+  if (frontmatter !== undefined && /^[^\s:#][^:\n]*:[\t ]*\[/m.test(frontmatter)) return true;
+  let found = false;
+  mapOutsideCodeFences(note, (segment) => {
+    if (!found && localOnlyIn(segment)) found = true;
+    return segment;
+  });
+  return found;
+}
+
+/** 코드 밖 글에 받으면 바뀌는 표기 — 주석, 콜아웃 접힘 · 별칭, `<details>` · `<mark>`. */
+function localOnlyIn(text: string): boolean {
+  if (/%%|<!--|<details[\s>]|<mark[\s>]/.test(text)) return true;
+  for (const m of text.matchAll(/^[\t ]*(?:>[\t ]*)+\[!([^\]\n]+)\]([+-]?)/gm)) {
+    if (m[2] || isCalloutAlias(m[1]!.trim())) return true;
+  }
+  return false;
+}
+
+export class NotionMetaStore {
+  private db: { databaseId: string; dataSourceId: string } | null | undefined;
+  private loaded: Promise<Map<string, MetaNote>> | null = null;
+
+  constructor(
+    private readonly client: MetaClient,
+    private readonly stateDb: IStateDB,
+    /** 동기화 루트 — 없으면(DB 모드) 메타 DB 를 쓰지 않는다. */
+    private readonly rootPageId: string | undefined,
+    private readonly enabled: boolean,
+    /**
+     * 노트가 없는 볼트가 받으면 다른 글이 되는가 — 보내고 받는 변환을 거쳐 본다(`freshPullForm`). 없으면 눈에 띄는
+     * 로컬 표기({@link hasLocalOnlyForm})로만 가른다.
+     */
+    private readonly lossy: (note: string, path: string) => boolean = () => false,
+  ) {}
+
+  /** 실행마다 한 번 행을 다시 읽게 한다. */
+  startRun(): void {
+    this.loaded = null;
+  }
+
+  /** 페이지의 메타 노트 — 없거나 읽지 못하면 undefined. 읽지 못한 이유는 로그에 남기고 받기는 이어 간다. */
+  async noteFor(pageId: string): Promise<MetaNote | undefined> {
+    if (!this.active) return undefined;
+    this.loaded ??= this.readRows().catch((error: unknown) => {
+      getLogger().warn(
+        `[Im-Nobsidian] 메타 DB 를 읽지 못함 — 로컬 표기 없이 받습니다: ${messageOf(error)}`,
+      );
+      return new Map<string, MetaNote>();
+    });
+    return (await this.loaded).get(compactNotionId(pageId));
+  }
+
+  /**
+   * 올린 노트를 행에 쓴다. 로컬에만 있는 것이 없고 행도 없으면 쓰지 않는다. 실패는 push 를 멈추지 않는다 — 로그를 남기고
+   * 실패한 노트를 돌려준다.
+   */
+  async record(
+    notes: ReadonlyArray<{
+      pageId: string;
+      path: string;
+      note: string;
+      markers: readonly PreserveMarker[];
+      /** DB 행 — 속성은 Notion 의 열이라 변환으로 셈하지 않고 눈에 띄는 로컬 표기로만 가른다. */
+      row?: boolean;
+    }>,
+  ): Promise<string[]> {
+    if (!this.active) return [];
+    const rows = this.rows();
+    const failed: string[] = [];
+    let changed = false;
+    for (const { pageId, path, note, markers, row } of notes) {
+      const key = compactNotionId(pageId);
+      const known = rows.get(key);
+      const allMarkers = markers.length > 0 ? JSON.stringify(markers) : "";
+      const full = hashOf(note, allMarkers);
+      // 행이 이미 이 노트다 — 변환을 셈하지 않는다.
+      if (known?.hash === full) continue;
+      const wanted =
+        markers.length > 0 || hasLocalOnlyForm(note) || (row !== true && this.lossy(note, path));
+      if (!wanted && (!known || known.hash === EMPTY_HASH)) continue;
+      const text = wanted ? note : "";
+      const markerText = wanted ? allMarkers : "";
+      const hash = wanted ? full : EMPTY_HASH;
+      if (known?.hash === hash) continue;
+      const note_ = richText(text);
+      const markers_ = richText(markerText);
+      if (!note_ || !markers_) {
+        getLogger().warn(`[Im-Nobsidian] 노트가 커서 메타 DB 에 두지 않음(${key})`);
+        continue;
+      }
+      try {
+        const db = await this.database(true);
+        const properties = {
+          [NOTE_PROPERTY]: { rich_text: note_ },
+          [MARKERS_PROPERTY]: { rich_text: markers_ },
+        };
+        if (known) {
+          await this.client.updatePageProperties(known.rowId, properties);
+          rows.set(key, { rowId: known.rowId, hash });
+        } else {
+          const row = await this.client.createPage({
+            parentId: db!.databaseId,
+            parentType: "database",
+            dataSourceId: db!.dataSourceId,
+            title: key,
+            properties: { title: { title: [{ text: { content: key } }] }, ...properties },
+          });
+          rows.set(key, { rowId: row.id, hash });
+        }
+        changed = true;
+      } catch (error) {
+        getLogger().warn(`[Im-Nobsidian] 메타 DB 에 쓰지 못함(${key}): ${messageOf(error)}`);
+        failed.push(pageId);
+        // Notion 에서 메타 DB · 행을 지웠다 — 잊고 다음 push 가 새로 만든다.
+        if (isNotionObjectNotFound(error)) {
+          this.forget();
+          return failed;
+        }
+      }
+    }
+    if (changed) this.saveRows(rows);
+    return failed;
+  }
+
+  private get active(): boolean {
+    return this.enabled && this.rootPageId !== undefined && this.rootPageId !== "";
+  }
+
+  /** 지난번 읽은 뒤 고친 행 — 처음이면 모두. 이 볼트가 아는 행 목록도 채운다. */
+  private async readRows(): Promise<Map<string, MetaNote>> {
+    const notes = new Map<string, MetaNote>();
+    const db = await this.database(false);
+    if (!db) return notes;
+    const startedAt = new Date().toISOString();
+    const since = this.stateDb.getMeta(READ_AT_META_KEY);
+    const filter = since
+      ? {
+          timestamp: "last_edited_time",
+          last_edited_time: {
+            on_or_after: new Date(Date.parse(since) - READ_OVERLAP_MS).toISOString(),
+          },
+        }
+      : undefined;
+    const pages = await this.client.queryAllDatabasePages(db.databaseId, filter, undefined, [
+      NOTE_PROPERTY,
+      MARKERS_PROPERTY,
+    ]);
+    const rows = this.rows();
+    // 같은 페이지의 행이 둘이면(두 볼트가 동시에 만듦) 나중에 고친 것.
+    const ordered = [...pages].sort((a, b) => a.last_edited_time.localeCompare(b.last_edited_time));
+    for (const page of ordered) {
+      const props = page.properties as Record<string, unknown>;
+      const key = plainOf(titleOf(props)).trim();
+      if (!/^[0-9a-f]{32}$/.test(key)) continue;
+      const note = plainOf(props[NOTE_PROPERTY]);
+      const markerText = plainOf(props[MARKERS_PROPERTY]);
+      rows.set(key, { rowId: page.id, hash: note ? hashOf(note, markerText) : EMPTY_HASH });
+      if (note === "") {
+        notes.delete(key);
+        continue;
+      }
+      notes.set(key, { note, markers: parseMarkers(markerText) });
+    }
+    this.saveRows(rows);
+    this.stateDb.setMeta(READ_AT_META_KEY, startedAt);
+    return notes;
+  }
+
+  /** 메타 DB — 적어 둔 것, 없으면 루트 아래에서 찾고, `create` 면 만든다. 찾지 못하면 null. */
+  private async database(
+    create: boolean,
+  ): Promise<{ databaseId: string; dataSourceId: string } | null> {
+    if (this.db) return this.db;
+    const saved = this.stateDb.getMeta(DB_META_KEY);
+    if (saved) {
+      this.db = JSON.parse(saved) as { databaseId: string; dataSourceId: string };
+      return this.db;
+    }
+    if (this.db === undefined) this.db = await this.find();
+    if (!this.db && create) {
+      this.db = await this.client.createDatabase({
+        parentPageId: this.rootPageId!,
+        title: META_DB_TITLE,
+        isInline: false,
+        properties: {
+          page: { title: {} },
+          [NOTE_PROPERTY]: { rich_text: {} },
+          [MARKERS_PROPERTY]: { rich_text: {} },
+        },
+        appearance: {
+          description: [
+            {
+              type: "text",
+              text: {
+                content:
+                  "Im-Nobsidian 이 쓰는 표 — 다른 볼트가 노트를 같은 꼴로 받게 한다. 지우면 그 꼴만 잃는다.",
+              },
+            },
+          ],
+        },
+      });
+    }
+    if (this.db) this.stateDb.setMeta(DB_META_KEY, JSON.stringify(this.db));
+    return this.db;
+  }
+
+  /** 루트 바로 아래의 메타 DB — 다른 볼트가 만든 것. */
+  private async find(): Promise<{ databaseId: string; dataSourceId: string } | null> {
+    return this.client.findChildDatabase(this.rootPageId!, META_DB_TITLE);
+  }
+
+  private forget(): void {
+    this.db = undefined;
+    this.stateDb.setMeta(DB_META_KEY, "");
+    this.stateDb.setMeta(ROWS_META_KEY, "");
+    this.stateDb.setMeta(READ_AT_META_KEY, "");
+  }
+
+  private rows(): Map<string, RowRef> {
+    const saved = this.stateDb.getMeta(ROWS_META_KEY);
+    return new Map(saved ? (Object.entries(JSON.parse(saved)) as Array<[string, RowRef]>) : []);
+  }
+
+  private saveRows(rows: Map<string, RowRef>): void {
+    this.stateDb.setMeta(ROWS_META_KEY, JSON.stringify(Object.fromEntries(rows)));
+  }
+}
+
+const EMPTY_HASH = "";
+
+function hashOf(note: string, markers: string): string {
+  return createHash("sha256").update(`${note}${markers}`).digest("hex").slice(0, 32);
+}
+
+/** 글을 rich text 조각으로 — 상한을 넘으면 null. */
+function richText(text: string): Array<{ type: "text"; text: { content: string } }> | null {
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length;) {
+    let end = Math.min(i + CHUNK, text.length);
+    // 서로게이트 짝의 앞쪽에서 끊지 않는다.
+    if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end -= 1;
+    chunks.push(text.slice(i, end));
+    i = end;
+  }
+  if (chunks.length > MAX_CHUNKS) return null;
+  return chunks.map((content) => ({ type: "text", text: { content } }));
+}
+
+function titleOf(props: Record<string, unknown>): unknown {
+  return Object.values(props).find((prop) => (prop as { type?: string } | null)?.type === "title");
+}
+
+/** 속성(rich_text · title)의 글. */
+function plainOf(prop: unknown): string {
+  const value = prop as { rich_text?: unknown; title?: unknown } | undefined;
+  const parts = (value?.rich_text ?? value?.title) as Array<{ plain_text?: string }> | undefined;
+  return Array.isArray(parts) ? parts.map((part) => part.plain_text ?? "").join("") : "";
+}
+
+function parseMarkers(text: string): PreserveMarker[] {
+  if (!text) return [];
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    return Array.isArray(parsed) ? (parsed as PreserveMarker[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

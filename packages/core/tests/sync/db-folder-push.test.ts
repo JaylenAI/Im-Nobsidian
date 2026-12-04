@@ -457,10 +457,13 @@ describe("S-04 DB 폴더 push — DB 폴더는 페이지가 아니다", () => {
 
       expect(result.failed).toEqual([]);
       expect(notion.createPageWithMarkdown).toHaveBeenCalledTimes(1);
-      expect(notion.queryAllDatabasePages).toHaveBeenCalledWith("db-tasks", {
-        property: "title",
-        title: { equals: "과제 B" },
-      });
+      // 찾기만 한다 — 행에 제목만 싣는다.
+      expect(notion.queryAllDatabasePages).toHaveBeenCalledWith(
+        "db-tasks",
+        { property: "title", title: { equals: "과제 B" } },
+        undefined,
+        "title",
+      );
       expect(records.get(NEW_ROW)).toMatchObject({
         notionPageId: "row-orphan",
         notionParentId: "db-tasks",

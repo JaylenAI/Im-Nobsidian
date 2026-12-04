@@ -108,7 +108,8 @@ describe("frontmatter 값 속 `==` · `<u>` — 적은 글 그대로 속성에 �
     const out = sent(NOTE);
     expect(out).not.toContain("im-nobsidian:color");
     expect(out).not.toContain("im-nobsidian:underline");
-    expect(out).toContain("title: a ==b== c");
+    expect(out).toContain("x == y == z");
+    expect(out).not.toContain("title:");
     expect(out).toContain('본문 <span color="yellow_bg">강조</span>');
   });
 });

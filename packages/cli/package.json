@@ -1,6 +1,6 @@
 {
   "name": "im-nobsidian",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "CLI tool for Obsidian ↔ Notion bidirectional sync",
   "type": "module",
   "bin": {
@@ -14,7 +14,8 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {

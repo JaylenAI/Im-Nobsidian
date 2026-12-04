@@ -7,6 +7,7 @@ import type { DatabaseSyncer, RowProgress } from "./database-syncer.js";
 import { computeHash } from "../utils/hash.js";
 import { getLogger } from "../utils/logger.js";
 import { notionIdsEqual, normalizeNotionId, shortNotionId } from "../utils/id.js";
+import { throwIfAborted } from "../utils/abort.js";
 import type { AbortLike } from "../utils/pool.js";
 import { extractInlineDbIds } from "../utils/inline-db-refs.js";
 import { blocksToNfm } from "../converter/blocks-to-nfm.js";
@@ -18,6 +19,8 @@ import {
 import { rewriteDbPlaceholders, type DbEmbedTarget } from "./db-placeholder-rewriter.js";
 import type { DatabasePullLedger } from "./remote-scan.js";
 import type { VaultFS } from "./vault-fs.js";
+import { isFolderRecord, parentFolderOf } from "./folder-container.js";
+import { META_DB_TITLE } from "./notion-meta-store.js";
 import { isDatabaseMode } from "./parent-mode.js";
 import {
   DISCOVERED_DBS_META_KEY,
@@ -43,6 +46,8 @@ type DiscoveredDbOutcome =
   | { kind: "ok"; config: DiscoveredDbConfig }
   | { kind: "linked"; originalDbId: string }
   | { kind: "inaccessible" }
+  /** 이 도구의 메타 DB(ADR-061) — 볼트로 받지 않는다. */
+  | { kind: "own" }
   | { kind: "error"; error: string };
 
 /**
@@ -98,6 +103,9 @@ interface DiscoveryRegistry {
  * 찾는 길은 둘이다. 처음 한 번은 추적 페이지의 블록을 훑고, 그 뒤로는 pull 이 받은 페이지 본문의
  * `<database>` 태그와 행 본문의 보존 마커로 찾는다 — 페이지마다 요청하지 않는다.
  */
+/** 페이지가 쓰는 폴더의 점유자 — DB id 와 겹치지 않는 표시(새 DB 는 이 폴더를 피한다). */
+const PAGE_FOLDER_OWNER = "page-folder";
+
 export class DatabaseDiscovery {
   // pull 중 각 페이지 markdown(<database url=.../>)에서 추출한 인라인 DB 참조.
   // key: 하이픈 제거 databaseId, value: 그 DB가 박힌 부모 페이지 id.
@@ -400,11 +408,34 @@ export class DatabaseDiscovery {
     // 새로 등록하는 DB 는 대소문자만 다른 폴더도 피한다 — macOS · Windows 에서 한 폴더다(`pathKey`). 이미 적힌
     // 폴더는 위에서 그대로 둔다 — Linux 에서 따로 있던 두 폴더를 옮기지 않는다.
     const folderKeys = new Map([...folderOwner].map(([folder, id]) => [pathKey(folder), id]));
+    // 페이지가 쓰는 폴더 — 폴더 노트 · 자식 노트가 있는 폴더에 DB 를 두면 행과 노트가 섞인다. 맨 위에도 DB 폴더를
+    // 두면서(Q4) 페이지 폴더와 이름이 겹칠 수 있다.
+    const pageFolders = new Set(
+      this.stateDb
+        .getAll()
+        .filter((record) => record.fileType !== "db-row")
+        .flatMap((record) => {
+          const folder = isFolderRecord(record)
+            ? record.obsidianPath
+            : parentFolderOf(record.obsidianPath);
+          return folder ? [pathKey(folder)] : [];
+        }),
+    );
+    // 루트 아래 DB 의 폴더(Q4) — 새 볼트는 Notion 의 자리 그대로 맨 위, 이미 `databases` 선반에 받은 볼트는 선반에.
+    // 받은 DB 를 옮기지 않으려 볼트마다 처음 정한 것을 따른다.
+    const rootFolder = dbConfigs.some(
+      (c) => parentFolderOf(c.localFolder) === ROOT_DATABASES_FOLDER,
+    )
+      ? ROOT_DATABASES_FOLDER
+      : "";
     const claimFolder = (config: { databaseId: string; localFolder: string }): void => {
       config.localFolder = resolveDbFolderPath(
         config.localFolder,
         config.databaseId,
-        (f) => folderOwner.get(f) ?? folderKeys.get(pathKey(f)) ?? null,
+        (f) =>
+          folderOwner.get(f) ??
+          folderKeys.get(pathKey(f)) ??
+          (pageFolders.has(pathKey(f)) ? PAGE_FOLDER_OWNER : null),
       );
       folderOwner.set(config.localFolder, config.databaseId);
       folderKeys.set(pathKey(config.localFolder), config.databaseId);
@@ -476,7 +507,12 @@ export class DatabaseDiscovery {
       const registerOriginal = async (origNohyph: string): Promise<void> => {
         if (knownIds.has(origNohyph) || inaccessibleIds.has(origNohyph)) return;
         const origId = normalizeNotionId(origNohyph);
-        const outcome = await this.buildDiscoveredDbConfig(origId, parentPageId, notePathOf);
+        const outcome = await this.buildDiscoveredDbConfig(
+          origId,
+          parentPageId,
+          rootFolder,
+          notePathOf,
+        );
         knownIds.add(origNohyph);
         if (outcome.kind === "ok") {
           claimFolder(outcome.config);
@@ -485,7 +521,7 @@ export class DatabaseDiscovery {
           dirty.list = true;
         } else if (outcome.kind === "error") {
           retryLater(origId, parentPageId, outcome.error);
-        } else {
+        } else if (outcome.kind !== "own") {
           degrade(origId);
         }
       };
@@ -497,7 +533,12 @@ export class DatabaseDiscovery {
         return;
       }
 
-      const outcome = await this.buildDiscoveredDbConfig(dbId, parentPageId, notePathOf);
+      const outcome = await this.buildDiscoveredDbConfig(
+        dbId,
+        parentPageId,
+        rootFolder,
+        notePathOf,
+      );
       knownIds.add(nohyph);
       if (outcome.kind === "ok") {
         claimFolder(outcome.config);
@@ -544,7 +585,9 @@ export class DatabaseDiscovery {
           ? [root, ...retry.parents]
           : retry.parents;
       if (scanIds.length > 0) {
-        const { found, unread } = await this.discoverChildDatabases(scanIds);
+        const { found, unread } = scanAll
+          ? await this.discoverDatabasesViaSearch(scanIds, signal)
+          : await this.discoverChildDatabases(scanIds);
         for (const { dbId, parentPageId } of found) {
           await register(dbId, parentPageId);
         }
@@ -689,6 +732,73 @@ export class DatabaseDiscovery {
     return changed;
   }
 
+  /**
+   * 워크스페이스의 DB 를 search 로 한꺼번에 받아, 품은 페이지가 `pageIds` 에 든 것만 고른다 — 페이지마다 자식 블록을 읽던
+   * 것({@link discoverChildDatabases})을 대신한다. 요청 수가 추적 페이지 수가 아니라 워크스페이스 DB 수 / 100 이다(2026-12-04
+   * 실측: 노트 150개 볼트에서 157번 → 13번). 블록 안에 둔 DB 는 블록을 품은 페이지까지 오른다 — 그 표는 실행을 넘어 둔다.
+   *
+   * 링크드 뷰(다른 DB 를 보여 주는 블록)는 DB 가 아니라 search 에 없다 — 받은 본문에서 찾는다(아래 (2)). search 가 실패하면
+   * 예전처럼 페이지마다 읽는다.
+   */
+  private async discoverDatabasesViaSearch(
+    pageIds: readonly string[],
+    signal?: AbortLike,
+  ): Promise<{
+    found: Array<{ dbId: string; parentPageId: string }>;
+    unread: Array<{ pageId: string; error: string }>;
+  }> {
+    let databases: Awaited<ReturnType<NotionClient["searchAllDatabases"]>>;
+    try {
+      databases = await this.notionClient.searchAllDatabases(signal);
+    } catch (error) {
+      getLogger().warn(
+        `[Im-Nobsidian] DB 를 search 로 찾지 못해 페이지마다 읽습니다: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return this.discoverChildDatabases(pageIds);
+    }
+    const wanted = new Map(pageIds.map((id) => [normalizeNotionId(id), id]));
+    const blockParents = databases.flatMap(({ parent }) =>
+      parent.type === "block_id" && parent.block_id ? [parent.block_id] : [],
+    );
+    // 블록 안에 둔 DB 는 블록마다 부모를 올라야 주인 페이지를 안다 — 워크스페이스의 블록 속 DB 전부다. 훑을 페이지가
+    // 그보다 적으면(새 볼트의 첫 pull 은 루트 하나) 그 페이지들의 블록을 내려가 찾는 편이 싸다(2026-12-04 실측: 작은 볼트
+    // 첫 pull 이 블록 부모 137번 · 요청 창 대기 30초로 약 60초).
+    const treeScan = this.notionClient.unknownBlockOwners(blockParents).length > pageIds.length;
+    if (!treeScan) await this.notionClient.prefetchBlockOwners(blockParents, signal);
+    const found: Array<{ dbId: string; parentPageId: string }> = [];
+    const unread: Array<{ pageId: string; error: string }> = [];
+    if (treeScan) {
+      for (const pageId of pageIds) {
+        throwIfAborted(signal);
+        try {
+          for (const dbId of await this.notionClient.getNestedChildDatabaseIds(pageId)) {
+            found.push({ dbId, parentPageId: pageId });
+          }
+        } catch (error) {
+          if (isNotionObjectNotFound(error) || isNotionAccessDenied(error)) continue;
+          unread.push({ pageId, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    const seen = new Set(found.map(({ dbId }) => normalizeNotionId(dbId)));
+    for (const { databaseId, parent } of databases) {
+      let owner: string | null = null;
+      if (parent.type === "page_id" && parent.page_id) owner = normalizeNotionId(parent.page_id);
+      else if (treeScan) continue;
+      else if (parent.type === "block_id" && parent.block_id) {
+        const resolved = await this.notionClient.resolveBlockOwnerPage(parent.block_id);
+        owner = resolved === null ? null : normalizeNotionId(resolved);
+      }
+      const parentPageId = owner === null ? undefined : wanted.get(owner);
+      if (parentPageId !== undefined && !seen.has(normalizeNotionId(databaseId))) {
+        found.push({ dbId: databaseId, parentPageId });
+      }
+    }
+    return { found, unread };
+  }
+
   private async discoverChildDatabases(pageIds: readonly string[]): Promise<{
     found: Array<{ dbId: string; parentPageId: string }>;
     unread: Array<{ pageId: string; error: string }>;
@@ -728,6 +838,8 @@ export class DatabaseDiscovery {
   private async buildDiscoveredDbConfig(
     dbId: string,
     parentPageId: string,
+    /** 부모를 볼트에 두지 않는 DB 의 폴더 — 맨 위(`""`)나 `databases` 선반. */
+    rootFolder: string,
     notePathOf: NotePathOf = (pageId) => this.stateDb.getByNotionId(pageId)?.obsidianPath ?? null,
   ): Promise<DiscoveredDbOutcome> {
     let dbTitle: string;
@@ -756,6 +868,7 @@ export class DatabaseDiscovery {
         }
         return { kind: "inaccessible" };
       }
+      if (info.title === META_DB_TITLE) return { kind: "own" };
       dbTitle = info.title;
     } catch (error) {
       // 삭제된 DB 도 404 → 접근 불가로 강등(재시도하지 않음). 그 외는 일시 오류로 본다.
@@ -789,12 +902,12 @@ export class DatabaseDiscovery {
       safeName = parentName ? `${parentName}-DB` : `db-${dbId.replace(/-/g, "").slice(0, 8)}`;
     }
     if (!safeName) safeName = `db-${dbId.replace(/-/g, "").slice(0, 8)}`;
-    if (!parentFolder) parentFolder = ROOT_DATABASES_FOLDER;
+    if (!parentFolder) parentFolder = rootFolder;
     return {
       kind: "ok",
       config: {
         databaseId: dbId,
-        localFolder: `${parentFolder}/${safeName}`,
+        localFolder: parentFolder ? `${parentFolder}/${safeName}` : safeName,
       },
     };
   }
