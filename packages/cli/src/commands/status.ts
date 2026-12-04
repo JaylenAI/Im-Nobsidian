@@ -18,6 +18,7 @@ import {
   lastFullScanText,
   remoteDeletionHint,
   LISTED_ITEMS,
+  trashedKeptLines,
 } from "../utils/format.js";
 import { nestedConnections, openVaultFs } from "../utils/vault.js";
 
@@ -63,6 +64,7 @@ export const statusCommand = new Command("status")
       const total = allRecords.length;
       const conflictCount = status.conflictRecords.length;
       const createdChanges = status.localChanges.filter((c) => c.type === "created");
+      const trashedKept = trashedKeptLines(status.remoteTrashed);
       const modifiedChanges = status.localChanges.filter((c) => c.type === "modified");
       const deletedChanges = status.localChanges.filter((c) => c.type === "deleted");
       const movedChanges = status.localChanges.filter((c) => c.type === "moved");
@@ -273,9 +275,12 @@ export const statusCommand = new Command("status")
             `  ${dimText("Run")} ${chalk.cyan("nobsi discard <path>")} ${dimText("to discard local edits")}`,
           );
         }
-      } else {
+      } else if (trashedKept.length === 0) {
         console.log(`\n  ${chalk.green("Everything up to date")} ✓`);
       }
+      // 휴지통에 든 노트가 있으면 「최신」이라 하지 않는다 — 그 노트는 고쳐도 올라가지 않는다(감사 F3).
+      if (trashedKept.length > 0) console.log("");
+      for (const line of trashedKept) console.log(`  ${line}`);
       if (!opts.full) {
         console.log(
           `\n  ${dimText("Run")} ${chalk.cyan("nobsi status --full")} ${dimText("to check Notion remote changes")}`,

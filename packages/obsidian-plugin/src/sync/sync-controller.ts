@@ -467,6 +467,7 @@ export class SyncController {
           heldBaseText(result.heldBases ?? []),
           moveSkippedText(result),
           restoredText(result),
+          trashedKeptText(result.remoteTrashed),
           relinkedText(result),
           mergedText(result, "pull"),
         ),
@@ -1113,6 +1114,15 @@ function restoredText(result: PullResult): string | null {
   );
 }
 
+/** Notion 휴지통에 있지만 볼트에 남긴 노트(ADR-058) — 삭제 동기화가 꺼져 있어 지우지 않았다. */
+function trashedKeptText(paths: readonly string[] | undefined): string | null {
+  if (!paths || paths.length === 0) return null;
+  return (
+    `Notion 휴지통에 있는 노트 ${paths.length}개를 볼트에 남겨 두었습니다(삭제 동기화 꺼짐) — Notion 에서 되살리거나 볼트에서 지우세요: ` +
+    listedPaths(paths)
+  );
+}
+
 /** 상태 기록에 없던 같은 자리의 노트를 Notion 페이지와 다시 이은 것(P7) — 새로 받지 않았다. */
 function relinkedText(result: PullResult): string | null {
   const paths = result.relinkedPaths ?? [];
@@ -1168,6 +1178,7 @@ function syncReport(result: SyncResult): OperationReport {
       failedText(failed),
       schemaFollowedText(result.pull),
       restoredText(result.pull),
+      trashedKeptText(result.pull.remoteTrashed),
       relinkedText(result.pull),
       mergedText(result.pull, "sync"),
       moveSkippedText(result.pull),
@@ -1295,6 +1306,7 @@ function remoteStatusText(status: StatusResult): string | null {
   const excluded = status.remoteExcluded?.length ?? 0;
   const lines = [
     parts.length > 0 ? `다음 Pull 이 볼트에 반영합니다 — ${parts.join(" · ")}` : "",
+    trashedKeptText(status.remoteTrashed) ?? "",
     excluded > 0
       ? `Notion 의 새 페이지 ${excluded}개는 동기화 범위(경로 패턴 · ${IGNORE_FILE}) 밖이라 받지 않습니다: ${status.remoteExcluded!.slice(0, 3).join(", ")}${excluded > 3 ? " …" : ""}`
       : "",
