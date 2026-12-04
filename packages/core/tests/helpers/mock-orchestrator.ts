@@ -238,6 +238,25 @@ export function createMockNotionClient() {
       return null;
     }),
     prefetchBlockOwners: vi.fn().mockResolvedValue(undefined),
+    // 목은 블록 주인을 적어 두지 않는다 — 모두 모르는 블록이다.
+    unknownBlockOwners: vi.fn((ids: Iterable<string>) => [...new Set(ids)]),
+    getNestedChildDatabaseIds: vi.fn(async (pageId: string): Promise<string[]> => {
+      // 진짜 클라이언트처럼 블록 트리를 내려간다 — 시험의 getBlockTree 목이 그대로 쓰인다.
+      type Node = { id: string; type: string; children?: Node[] };
+      const ids: string[] = [];
+      const walk = (nodes: Node[]): void => {
+        for (const node of nodes) {
+          if (node.type === "child_database") ids.push(node.id);
+          if (node.children) walk(node.children);
+        }
+      };
+      walk(
+        (await (
+          client as unknown as { getBlockTree: (id: string) => Promise<Node[]> }
+        ).getBlockTree(pageId)) ?? [],
+      );
+      return ids;
+    }),
     importBlockOwners: vi.fn(),
     exportBlockOwners: vi.fn().mockReturnValue({}),
     searchRecentDataSources: vi.fn().mockResolvedValue([]),

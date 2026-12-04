@@ -197,6 +197,41 @@ describe("하위 DB 블록 스캔은 처음 한 번만", () => {
       expect([...vault.files.keys()].some((path) => path.endsWith("/O1.md"))).toBe(false);
     });
 
+    it("블록 속 DB 가 훑을 페이지보다 많으면(새 볼트의 첫 pull) 블록 부모를 오르지 않고 그 페이지의 블록을 내려가 찾는다", async () => {
+      notion.add(FOUND, "F1", "", {});
+      notion.add(OTHER, "O1", "", {});
+      notion.client.getDatabaseSyncability.mockResolvedValue({ title: "Found", queryable: true });
+      // 워크스페이스에 블록 속 DB 가 셋 — 루트의 콜아웃 안에 든 것은 FOUND 하나.
+      notion.client.searchAllDatabases.mockResolvedValue([
+        { databaseId: FOUND, parent: { type: "block_id", block_id: BLOCK } },
+        {
+          databaseId: OTHER,
+          parent: { type: "block_id", block_id: "b2000000-0000-4000-8000-0000000000e6" },
+        },
+        {
+          databaseId: "db000000-0000-4000-8000-0000000000d5",
+          parent: { type: "block_id", block_id: "b3000000-0000-4000-8000-0000000000e7" },
+        },
+      ]);
+      const tree = notion.client.getBlockTree.getMockImplementation()!;
+      notion.client.getBlockTree.mockImplementation(async (id: string) =>
+        id === ROOT
+          ? [
+              ...(await tree(id)),
+              { id: BLOCK, type: "callout", children: [{ id: FOUND, type: "child_database" }] },
+            ]
+          : tree(id),
+      );
+
+      expect(await orchestrator.pull()).toMatchObject({ failed: [] });
+
+      expect(notion.client.resolveBlockOwnerPage).not.toHaveBeenCalled();
+      expect(notion.client.prefetchBlockOwners).not.toHaveBeenCalled();
+      expect(notion.client.getNestedChildDatabaseIds.mock.calls).toEqual([[ROOT]]);
+      expect([...vault.files.keys()].some((path) => path.endsWith("/F1.md"))).toBe(true);
+      expect([...vault.files.keys()].some((path) => path.endsWith("/O1.md"))).toBe(false);
+    });
+
     it("search 가 실패하면 예전처럼 페이지마다 훑는다", async () => {
       at("10:05:00");
       await orchestrator.pull();

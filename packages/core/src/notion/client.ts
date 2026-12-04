@@ -1922,6 +1922,29 @@ export class NotionClient {
   private readonly blockOwners = new Map<string, string | null>();
   private readonly blockOwnersInFlight = new Map<string, Promise<string | null>>();
 
+  /** 아직 주인 페이지를 모르는 블록 — 오르려면 블록마다 요청이 든다. */
+  unknownBlockOwners(blockIds: Iterable<string>): string[] {
+    return [...new Set([...blockIds].map(normalizeNotionId))].filter(
+      (id) => !this.blockOwners.has(id),
+    );
+  }
+
+  /**
+   * 페이지 안(블록 속까지)에 든 자식 DB 블록 id — 자식 페이지 안으로는 내려가지 않는다. 요청은 페이지 하나와 자식이 있는
+   * 블록마다 한 번.
+   */
+  async getNestedChildDatabaseIds(pageId: string): Promise<string[]> {
+    const ids: string[] = [];
+    const walk = (nodes: BlockTreeNode[]): void => {
+      for (const node of nodes) {
+        if (node.type === "child_database") ids.push(node.id);
+        if (node.children) walk(node.children);
+      }
+    };
+    walk(await this.getBlockTree(pageId));
+    return ids;
+  }
+
   /** 상태 메타에 둘 블록 → 페이지 표. */
   exportBlockOwners(): Record<string, string | null> {
     return Object.fromEntries(this.blockOwners);
