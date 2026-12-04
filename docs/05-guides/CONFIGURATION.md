@@ -33,6 +33,7 @@
   },
   "conversion": {
     "preferMarkdownApi": true, // Notion Markdown API 사용 (권장)
+    "markdownVersion": "v1", // "v1" | "v2" — Markdown API 의 판(ADR-059)
     "imageDownload": "immediate", // "immediate" | "skip" ("lazy" 는 "skip" 과 같다)
     // "timeZone": "Asia/Seoul", // DB 날짜시각의 시간대 — 없으면 이 컴퓨터의 시간대
   },
@@ -261,6 +262,12 @@ Pull 시 이미지가 저장될 폴더명. 볼트 루트 기준 상대 경로입
 바뀌지 않은 미디어도 매번 다시 올리고, 자식 페이지 · DB 가 있는 페이지의 본문은 보내지 않습니다(자식까지 지워지므로).
 
 `true` 여도 Markdown API 로 받지 못한 페이지는 블록 API 로 받습니다.
+
+### markdownVersion
+
+Markdown API 의 판 — `"v1"`(기본값) · `"v2"`. Notion 은 v1 을 퇴역시키는 중이고, Notion-Version `2026-12-01` 은 v1 을 받지 않습니다.
+v2 는 받을 때 v1 모양으로 옮기고 보낼 때 다시 v2 로 옮기므로(ADR-059) 노트는 어느 쪽이든 같게 받고 보냅니다. v2 에서는 북마크의 주소 ·
+캡션이 마크다운에 함께 와서 북마크를 블록으로 따로 읽지 않습니다. 플러그인은 설정의 「Notion 마크다운 v2」 입니다.
 
 ### imageDownload
 
