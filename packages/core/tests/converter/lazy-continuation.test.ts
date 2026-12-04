@@ -132,7 +132,9 @@ describe("변환 전체 왕복", () => {
     const raw = lines("> 인용", "> - 목록처럼 보이는 인용 글", "> 다음 인용");
     const pulled = notionEnhancedToObsidian(raw);
     expect(pulled).not.toMatch(/^>$/m);
-    expect(obsidianToNotionEnhanced(pulled)).toBe(raw);
+    // 인용 블록 셋은 볼트에서 빈 줄로 띄운 인용 셋이고, 다시 보내도 빈 줄로 띄운 블록 셋이다 — Notion 은 블록 사이 빈 줄을
+    // 버린다(P29 · quote-lines).
+    expect(obsidianToNotionEnhanced(pulled)).toBe(raw.split("\n").join("\n\n"));
   });
 });
 

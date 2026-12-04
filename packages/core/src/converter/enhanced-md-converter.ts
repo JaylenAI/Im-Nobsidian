@@ -69,6 +69,7 @@ import { indentPlaceholdersToNextLine } from "./placeholder-indent.js";
 import { DEFAULT_CALLOUT_TYPE, calloutIconOf, calloutTypeOf } from "./callout-types.js";
 import { startsWithParagraph } from "./nfm-to-blocks.js";
 import { quotedCodeToChildren } from "./quote-code.js";
+import { joinQuoteLines, splitQuoteBlocks } from "./quote-lines.js";
 import { unescapeSafeLiteralDollars } from "./literal-dollar.js";
 import { unescapeAngleBrackets } from "./literal-angles.js";
 import { isNotionHostedFileUrl } from "../utils/notion-file-url.js";
@@ -121,6 +122,8 @@ export function notionEnhancedToObsidian(
   // 재적용하지 않는다. NFM raw 형태에만 의존하므로 어떤 변환보다 앞서도 안전하다.
   result = convertToggleHeadings(result);
   result = convertSyncedBlockRef(result);
+  // 잇단 인용 블록은 따로 된 인용으로, 한 인용 안의 `<br>` 은 `>` 줄로(P29).
+  result = splitQuoteBlocks(result, QUOTE_AFTER_CONTAINER);
   result = markQuoteAfterContainer(result);
   result = convertContainers(result);
   result = convertFencedCallouts(result);
@@ -193,6 +196,8 @@ export function obsidianToNotionEnhanced(obsidian: string): string {
 
   // 일반 인용 안 코드를 인용의 자식으로 맨 먼저 꺼낸다 — 아래 변환이 모두 코드로 알아보게(S-23).
   result = quotedCodeToChildren(result);
+  // 빈 줄 없이 이은 인용 줄은 인용 하나 — Notion 에는 `<br>` 로 줄을 나눈 블록 하나로 보낸다(P29).
+  result = joinQuoteLines(result);
   // 빈 블록 · 표가 가장 먼저 — 콜아웃 안의 줄도 아직 `> ` 접두로 있어 볼트 모양 그대로 찾는다.
   // 바꾼 태그 줄은 아래 컨테이너 변환이 다른 본문 줄처럼 탭으로 들여쓴다.
   result = breaksToEmptyBlocks(result);
