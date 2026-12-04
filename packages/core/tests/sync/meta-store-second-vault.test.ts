@@ -113,26 +113,37 @@ describe("두 번째 볼트의 로컬 표기(ADR-061)", () => {
 
     const b = vaultOf("b");
     expect(await b.orchestrator.pull()).toMatchObject({ failed: [] });
-    expect(b.vault.read("Rich.md")?.trimEnd()).toBe(RICH.trimEnd());
-    expect(b.vault.read("Plain.md")?.trimEnd()).toBe(PLAIN.trimEnd());
+    expect(b.vault.read("Rich.md")).toBe(RICH);
+    expect(b.vault.read("Plain.md")).toBe(PLAIN);
     // 메타 DB 는 볼트로 오지 않는다.
     expect([...b.vault.files.keys()].some((path) => path.includes(META_DB_TITLE))).toBe(false);
   });
 
-  it("눈에 띄는 표기가 없어도 받으면 달라지는 노트(두 칸 들여쓴 목록 · 코드 언어 별칭)는 적는다 — 빈 줄만 다른 노트는 적지 않는다", async () => {
+  it("눈에 띄는 표기가 없어도 받으면 달라지는 노트(두 칸 들여쓴 목록 · 코드 언어 별칭 · 빈 줄 배치 · 끝 줄바꿈)는 적는다 — 새 볼트가 같은 바이트로 받는다(P29)", async () => {
     const a = vaultOf("a");
     const indented = ["- 위", "  - 두 칸 아래", "", "", "문단", ""].join("\n");
     a.vault.write("Indented.md", indented);
     a.vault.write("Code.md", "본문\n\n```js\nx\n```\n");
     a.vault.write("Plain.md", PLAIN);
     a.vault.write("Heading.md", "# 제목\n본문\n");
+    a.vault.write("NoNewline.md", "# 제목\n\n본문");
+    a.vault.write("Standard.md", "# 제목\n\n본문\n");
     await a.orchestrator.push();
-    expect(metaRows()).toHaveLength(2);
+    // 받으면 같은 노트(Plain · Standard)만 적지 않는다.
+    expect(metaRows()).toHaveLength(4);
 
     const b = vaultOf("b");
     await b.orchestrator.pull();
-    expect(b.vault.read("Indented.md")?.trimEnd()).toBe(indented.trimEnd());
-    expect(b.vault.read("Code.md")).toContain("```js\n");
+    for (const path of [
+      "Indented.md",
+      "Code.md",
+      "Plain.md",
+      "Heading.md",
+      "NoNewline.md",
+      "Standard.md",
+    ]) {
+      expect(b.vault.read(path)).toBe(a.vault.read(path));
+    }
   });
 
   it("Notion 에서 본문을 고쳐도 B 는 고친 글과 A 의 표기를 함께 받는다", async () => {

@@ -344,7 +344,7 @@ export class SyncOrchestrator {
           filePath: path,
           parentMode: config.notion.parentMode,
         });
-        return fresh === null || withoutBlankLines(fresh) !== withoutBlankLines(note);
+        return fresh === null || fresh !== note.replace(/\r\n/g, "\n");
       },
     );
     this.databaseSyncer.useMetaStore(this.metaStore);
@@ -2115,15 +2115,4 @@ function pushOperationOf(change: LocalChange): ProgressItem["operation"] {
 /** 결과에 싣는 «Notion 휴지통에 있지만 볼트에 남긴 노트» — 없으면 싣지 않는다. */
 function trashedKeptOf(paths: readonly string[] | null): { remoteTrashed?: readonly string[] } {
   return paths && paths.length > 0 ? { remoteTrashed: paths } : {};
-}
-
-/**
- * 빈 줄을 뺀 글 — 메타 DB 에 둘지 가를 때 빈 줄 배치 · 끝 줄바꿈만 다른 노트는 같은 노트로 본다(ADR-061). 제목 뒤 빈 줄이
- * 없는 노트처럼 흔한 차이라, 넣으면 거의 모든 노트가 push 마다 요청을 하나 더 쓴다.
- */
-function withoutBlankLines(text: string): string {
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .join("\n");
 }

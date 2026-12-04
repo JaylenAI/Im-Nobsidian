@@ -76,7 +76,7 @@ describe("주석 속 서식 — 주석째 Notion 에 올라가지 않는다", ()
       PULL,
       { preserveMarkers: result.preserveMarkers },
     );
-    expect(pulled).toBe("앞 ==강조 계속== 뒤\n%%속 메모%%\n\n다음 문단");
+    expect(pulled).toBe("앞 ==강조 계속== 뒤\n%%속 메모%%\n\n다음 문단\n");
   });
 
   it("주석 밖의 서식은 그대로 서식으로 간다", () => {

@@ -102,7 +102,8 @@ describe("pull — Notion 에 같은 모양으로 올라가는 자리는 로컬 
   ];
 
   it.each(FORMS)("%s", (_name, exported, local, canonical) => {
-    expect(pull(exported)).toBe(canonical);
+    // 받은 노트는 줄바꿈 하나로 끝난다(P29 · FinalNewline).
+    expect(pull(exported)).toBe(`${canonical.replace(/\n$/, "")}\n`);
     expect(pull(exported, local)).toBe(local);
     // 로컬 표기로 다시 올려도 Notion 은 그대로다.
     expect(sent(local)).toBe(sent(canonical));
@@ -126,14 +127,14 @@ describe("pull — 되살리지 않는 노트", () => {
   it("frontmatter 를 읽지 못하는 로컬 노트 — 받은 글 그대로, 경고 없이", () => {
     const warn = vi.fn();
     setLogger({ ...previous, warn });
-    expect(pull("문단", "---\na: [\n---\n문단\n")).toBe("문단");
+    expect(pull("문단", "---\na: [\n---\n문단\n")).toBe("문단\n");
     expect(warn).not.toHaveBeenCalled();
   });
 
   it("받은 글이 frontmatter 처럼 보이지만 읽지 못하면 — 받은 글 그대로", () => {
     // Notion 의 구분선 · 문단이 frontmatter 모양으로 받아진 노트. 읽지 못하는 노트끼리는 꼴을 견줄 수 없다 —
     // 견주면 로컬 문단이 Notion 에서 고친 문단을 덮는다.
-    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘");
+    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘\n");
   });
 });
 
