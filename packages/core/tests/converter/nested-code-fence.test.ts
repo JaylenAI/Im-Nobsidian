@@ -218,6 +218,22 @@ describe("코드 범위 — 규칙에 맞게 읽을 수 없으면 손대지 않�
     expect(widenNestedCodeFences(open)).toBe(open);
   });
 
+  it("긴 펜스로 감싼 코드는 범위가 분명하다 — 그 안의 ``` 줄을 펜스로 보지 않는다(ADR-059, v2 가 낸 펜스)", () => {
+    const doc = [
+      "```python",
+      "x = 1",
+      "```",
+      "````markdown",
+      "```js",
+      "y",
+      "```",
+      "````",
+      "끝",
+    ].join("\n");
+    expect(widenNestedCodeFences(doc)).toBe(doc);
+    expect(needsCodeBlockTexts(doc)).toBe(false);
+  });
+
   it("펜스가 없으면 그대로", () => {
     expect(widenNestedCodeFences("본문만")).toBe("본문만");
     expect(needsCodeBlockTexts("본문만")).toBe(false);

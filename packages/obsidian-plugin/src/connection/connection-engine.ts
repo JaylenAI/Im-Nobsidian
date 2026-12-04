@@ -166,6 +166,7 @@ export class ConnectionEngine {
         ...DEFAULT_CONFIG.conversion,
         preferMarkdownApi:
           settings.preferMarkdownApi ?? DEFAULT_CONFIG.conversion.preferMarkdownApi,
+        markdownVersion: settings.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion,
         // 받지 않으면 노트에 Notion 의 임시 주소가 남는다 — 그 주소는 한 시간 뒤 열리지 않는다.
         imageDownload:
           settings.downloadMedia === false ? "skip" : DEFAULT_CONFIG.conversion.imageDownload,

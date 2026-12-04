@@ -10,12 +10,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **`conversion.markdownVersion`**(`v1` · `v2`) — Notion Markdown API 의 새 형식(v2)으로 주고받는다(ADR-059). 받을 때 v1 모양으로, 보낼 때
+  v2 로 옮겨 노트는 같다(코퍼스 35쌍 · CLI E2E). 북마크는 블록을 따로 읽지 않는다. 플러그인 설정 「Notion 마크다운 v2」
 - **Notion 휴지통 알림** — `sync.deleteSync` 가 꺼져 있어도 Notion 휴지통에 든 노트를 pull · sync · status · `--json`(`remoteTrashed`) ·
   플러그인 알림에 싣는다. 예전에는 「최신」 이라 했다가 그 노트를 고쳐 push 할 때서야 실패했다
 - **`advanced.notionPlan`**(`standard` · `business`) — 요금제의 분당 한도(180 · 600)의 95% 까지 몰아 보낸다. 플러그인 설정 「Notion 요금제」
 
 ### Changed
 
+- **코드 속 ``` 줄** — 긴 펜스(````)로 감싼 코드는 범위가 분명한 것으로 본다(v2 가 그렇게 낸다). 그 뒤의 북마크 · 멘션을 코드 안으로 보지
+  않는다
 - **요청 빠르기** — 요청마다 350ms 를 띄우던 것을 60초 창의 요청 수로 바꿨다. `advanced.rateLimitIntervalMs` 는 읽지 않는다(350 이 아니면
   경고) — 간격은 `advanced.minRequestIntervalMs`(기본 50)
 - **삭제 찾기** — pull 마다 휴지통 검색(`filter:{in_trash:true}`)으로 지난 검색 뒤 휴지통에 든 것만 확인한다. 하나씩 묻는 차례는 보정으로 남는다

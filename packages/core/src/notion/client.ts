@@ -32,7 +32,8 @@ import type {
 import { DEFAULT_CONFIG, type Config } from "../types/config.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { getLogger } from "../utils/logger.js";
-import { normalizeNotionId, notionIdsEqual, shortNotionId } from "../utils/id.js";
+import { compactNotionId, normalizeNotionId, notionIdsEqual, shortNotionId } from "../utils/id.js";
+import { bookmarkBlockIds } from "../converter/bookmark.js";
 import type { AbortLike } from "../utils/pool.js";
 import { throwIfAborted } from "../utils/abort.js";
 import { fileUrlOfBlock } from "../utils/notion-file-url.js";
@@ -47,8 +48,10 @@ import {
   NOTION_RATE_WINDOW_MS,
   PARALLEL_READS,
   requestBudgetPerWindow,
+  type MarkdownVersion,
   type NotionPlan,
 } from "../constants/notion-api.js";
+import { nfmV1ToV2, nfmV2ToV1 } from "../converter/nfm-v2.js";
 
 /**
  * Notion SDK 의 404(`object_not_found`) 판별 — 링크드 DB·미공유 데이터 소스·삭제된
@@ -294,6 +297,8 @@ export interface NotionClientOptions {
   readonly timeZone?: string;
   /** 쓰기가 알림을 보내나(`sync.notifications`). */
   readonly notifications?: NotificationMode;
+  /** Markdown API 의 판(`conversion.markdownVersion`, ADR-059). */
+  readonly markdownVersion?: MarkdownVersion;
   readonly fetch?: typeof globalThis.fetch;
 }
 
@@ -334,6 +339,15 @@ export class NotionClient {
   private readonly checkedDatabases = new Map<string, { meta: DatabaseMeta; at: number }>();
   /** 보낸 요청 수(재시도는 세지 않는다) — 순회 예산을 잰다. */
   private requestsSent = 0;
+  /**
+   * Markdown API 의 판. v2 면 받은 글을 v1 으로, 보낼 글을 v2 로 옮긴다 — 변환기는 v1 만 안다(ADR-059).
+   */
+  private readonly markdownVersion: MarkdownVersion;
+  /**
+   * v2 로 받은 북마크 — 자리 태그의 블록 id(주소 · 캡션의 해시) → 주소 · 캡션. v2 는 북마크를 주소와 함께
+   * 보내므로 {@link getBookmarks} 가 블록을 묻지 않고, 보낼 때는 이 값으로 `<bookmark source>` 를 다시 쓴다.
+   */
+  private readonly v2Bookmarks = new Map<string, BookmarkTarget>();
 
   constructor(options: NotionClientOptions) {
     // 빠진 값은 설정 기본값 한 벌(DEFAULT_CONFIG)에서 읽는다 — `init` 처럼 토큰만으로 만드는 경로도 같은 값.
@@ -368,6 +382,7 @@ export class NotionClient {
     this.markdownCompletionMaxBlocks =
       options.markdownCompletionMaxBlocks ?? defaults.markdownCompletionMaxBlocks;
     this.propertyMapper = new PropertyMapper({ timeZone: options.timeZone });
+    this.markdownVersion = options.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion;
   }
 
   /** config.advanced 의 운영 튜닝값으로 클라이언트를 생성한다 (매직넘버 단일 진실원). */
@@ -387,6 +402,7 @@ export class NotionClient {
       markdownCompletionMaxBlocks: a.markdownCompletionMaxBlocks,
       timeZone: config.conversion.timeZone,
       notifications: config.sync.notifications,
+      markdownVersion: config.conversion.markdownVersion,
       ...(fetch ? { fetch } : {}),
     });
   }
@@ -588,7 +604,7 @@ export class NotionClient {
         this.client.pages.create({
           parent,
           properties: properties as never,
-          markdown: params.markdown,
+          ...this.markdownBody(params.markdown),
         }) as Promise<PageObjectResponse>,
       CREATES_BLOCKS,
     );
@@ -673,8 +689,44 @@ export class NotionClient {
     return response;
   }
 
-  private retrieveMarkdown(id: string): Promise<PageMarkdownResponse> {
-    return this.withRateLimit(() => this.client.pages.retrieveMarkdown({ page_id: id }));
+  private async retrieveMarkdown(id: string): Promise<PageMarkdownResponse> {
+    if (this.markdownVersion === "v1") {
+      return this.withRateLimit(() => this.client.pages.retrieveMarkdown({ page_id: id }));
+    }
+    const response = await this.withRateLimit(() =>
+      this.client.pages.retrieveMarkdown({ page_id: id, markdown_version: "v2" }),
+    );
+    return this.fromV2(response, id);
+  }
+
+  /** v2 응답 → v1 글. 북마크의 주소 · 캡션은 {@link v2Bookmarks} 에 둔다. */
+  private fromV2(response: PageMarkdownResponse, id: string): PageMarkdownResponse {
+    const read = nfmV2ToV1(response.markdown, id);
+    for (const [blockId, target] of read.bookmarks) this.v2Bookmarks.set(blockId, target);
+    return { ...response, markdown: read.nfm };
+  }
+
+  /** 보낼 본문 — v2 면 옮겨 판을 밝힌다. */
+  private markdownBody(markdown: string): { markdown: string; markdown_version?: "v2" } {
+    if (this.markdownVersion === "v1") return { markdown };
+    return { markdown: this.toV2(markdown), markdown_version: "v2" };
+  }
+
+  private toV2(markdown: string): string {
+    return nfmV1ToV2(markdown, { bookmarkOf: (blockId) => this.v2Bookmarks.get(blockId) });
+  }
+
+  /**
+   * v2 로 보낼 본문의 북마크 자리 가운데 주소를 모르는 것이 있으면 그 페이지를 한 번 읽어 채운다 — 자리 태그를
+   * 그대로 보내면 v2 는 «새로 만들 수 없는 블록» 으로 본문 전체를 거절한다(실측). 대개 push 가 방금 읽은
+   * 페이지라 요청이 없다.
+   */
+  private async learnBookmarks(pageId: string, markdown: string): Promise<void> {
+    if (this.markdownVersion === "v1") return;
+    const unknown = bookmarkBlockIds(markdown).some(
+      (id) => !this.v2Bookmarks.has(compactNotionId(id)),
+    );
+    if (unknown) await this.retrieveMarkdown(pageId);
   }
 
   /**
@@ -686,31 +738,39 @@ export class NotionClient {
    * 자식 태그를 되돌려 놓고 다시 보낸다(`sync/page-body.ts`).
    */
   async replacePageMarkdown(pageId: string, markdown: string): Promise<PageMarkdownResponse> {
-    return this.withRateLimit(() =>
+    await this.learnBookmarks(pageId, markdown);
+    const body = this.markdownBody(markdown);
+    const response = await this.withRateLimit(() =>
       this.client.pages.updateMarkdown({
         page_id: pageId,
         type: "replace_content",
         replace_content: {
-          new_str: markdown,
+          new_str: body.markdown,
           allow_deleting_content: false,
         },
+        ...(body.markdown_version ? { markdown_version: body.markdown_version } : {}),
       }),
     );
+    return body.markdown_version ? this.fromV2(response, pageId) : response;
   }
 
   async updatePageMarkdownPartial(
     pageId: string,
     patches: Array<{ oldStr: string; newStr: string; replaceAll?: boolean }>,
   ): Promise<PageMarkdownResponse> {
-    return this.withRateLimit(
+    // 조각마다 옮긴다 — 조각이 블록 경계에서 끊겨야 v2 에서도 같은 글이다(부르는 쪽의 몫).
+    const v2 = this.markdownVersion === "v2";
+    const text = (fragment: string): string => (v2 ? this.toV2(fragment) : fragment);
+    const response = await this.withRateLimit(
       () =>
         this.client.pages.updateMarkdown({
           page_id: pageId,
           type: "update_content",
+          ...(v2 ? { markdown_version: "v2" as const } : {}),
           update_content: {
             content_updates: patches.map((p) => ({
-              old_str: p.oldStr,
-              new_str: p.newStr,
+              old_str: text(p.oldStr),
+              new_str: text(p.newStr),
               replace_all_matches: p.replaceAll ?? false,
             })),
             // 부분 치환도 자식을 지우지 않는다 — 이유는 replacePageMarkdown 과 같다.
@@ -719,6 +779,7 @@ export class NotionClient {
         }),
       NOT_IDEMPOTENT,
     );
+    return v2 ? this.fromV2(response, pageId) : response;
   }
 
   // ─── Page Move ───
@@ -1222,6 +1283,12 @@ export class NotionClient {
   async getBookmarks(blockIds: readonly string[]): Promise<Map<string, BookmarkTarget>> {
     const bookmarks = new Map<string, BookmarkTarget>();
     for (const id of new Set(blockIds)) {
+      // v2 로 받은 북마크는 주소를 이미 안다 — 블록을 묻지 않는다(그 id 는 블록 id 도 아니다).
+      const known = this.v2Bookmarks.get(compactNotionId(id));
+      if (known) {
+        bookmarks.set(id, known);
+        continue;
+      }
       try {
         const block = await this.withRateLimit(() => this.client.blocks.retrieve({ block_id: id }));
         if ("type" in block && block.type === "bookmark") {

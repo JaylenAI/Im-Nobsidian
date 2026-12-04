@@ -374,6 +374,23 @@ export class ImNobsidianSettingTab extends PluginSettingTab {
             await this.changeConnection();
           }),
       );
+
+    new Setting(containerEl)
+      .setName("Notion 마크다운 v2")
+      .setDesc(
+        "Markdown API 의 새 형식(v2)으로 주고받습니다. Notion 은 옛 형식(v1)을 곧 받지 않습니다 — 노트는 어느 쪽이든 " +
+          "같게 받고 보냅니다. 북마크를 읽는 요청이 줄어듭니다.",
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(
+            (settings.markdownVersion ?? DEFAULT_CONFIG.conversion.markdownVersion) === "v2",
+          )
+          .onChange(async (value) => {
+            settings.markdownVersion = value ? "v2" : "v1";
+            await this.changeConnection();
+          }),
+      );
   }
 
   /** 닫을 때 — 연결 설정이 바뀌었으면 한 번 다시 연결한다. */
