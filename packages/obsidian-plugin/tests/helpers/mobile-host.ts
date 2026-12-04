@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
 import vm from "node:vm";
+import { Window as DomWindow } from "happy-dom";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -455,8 +456,14 @@ export function mobileWorld(
 ): MobileWorld {
   const { module: obsidian, notices } = obsidianModule(requestUrl);
   const vault = new MemoryVault(obsidian);
+  // WebView 의 DOM 클래스 — svelte 5.60 부터 컴파일한 컴포넌트가 불러올 때 `Element` · `Node` · `Text` 의 프로토타입을
+  // 읽는다(`svelte/internal/init-operations`). Obsidian 은 데스크톱 · 모바일 모두 WebView 라 늘 있다.
+  const dom = new DomWindow();
   // WebView 에 있는 것만 — require · Buffer · process · global 은 없다
   const context = vm.createContext({
+    Element: dom.Element,
+    Node: dom.Node,
+    Text: dom.Text,
     console,
     setTimeout,
     clearTimeout,
