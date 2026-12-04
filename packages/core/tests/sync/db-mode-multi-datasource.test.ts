@@ -65,7 +65,8 @@ describe("R11-A — DB 모드 원격 열거의 다중 data source 계약", () =>
   it("전 data source 순회로 열거한다 — 1차 소스 전용 경로를 타지 않는다", async () => {
     await makeOrchestrator(dbModeConfig()).pull();
 
-    expect(notion.queryAllDatabasePages).toHaveBeenCalledWith(DB_ID);
+    // 바뀐 것만 찾는다 — 행에 제목만 싣는다.
+    expect(notion.queryAllDatabasePages).toHaveBeenCalledWith(DB_ID, undefined, undefined, "title");
     expect(notion.queryDatabase).not.toHaveBeenCalled();
   });
 

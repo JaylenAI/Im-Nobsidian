@@ -32,7 +32,12 @@ import { compactNotionId } from "../utils/id.js";
 
 /** 원격 행 열거 — {@link NotionClient} 가 그대로 만족한다(전 data source 순회 SSOT). */
 export interface CompletenessRemoteSource {
-  queryAllDatabasePages(databaseId: string, filter?: unknown): Promise<Array<{ id: string }>>;
+  queryAllDatabasePages(
+    databaseId: string,
+    filter?: unknown,
+    from?: undefined,
+    properties?: "title",
+  ): Promise<Array<{ id: string }>>;
 }
 
 /** 볼트가 추적 중인 레코드 열거 — {@link IStateDB} 가 그대로 만족한다. */
@@ -143,7 +148,13 @@ export async function verifyDatabaseCompleteness(
 
     let remoteIds: Set<string>;
     try {
-      const pages = await remote.queryAllDatabasePages(target.databaseId);
+      // id 만 센다 — 속성은 싣지 않는다.
+      const pages = await remote.queryAllDatabasePages(
+        target.databaseId,
+        undefined,
+        undefined,
+        "title",
+      );
       remoteIds = new Set(pages.map((p) => compactNotionId(p.id)));
     } catch (error) {
       failures.push({

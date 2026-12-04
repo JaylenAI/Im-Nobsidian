@@ -453,8 +453,12 @@ export class RemoteDetector {
       // 그치지 않고 deleteSync 시 로컬 파일이 고아로 판정돼 지워진다(pullDatabase 는 이미
       // 전 소스를 훑어 그 행들을 정상 기록하므로, 같은 행을 한 경로는 만들고 다른 경로는
       // 지우는 진동이 된다). 열거 계약을 한 메서드로 모아 경로 간 비대칭을 없앤다.
+      // 제목 · 수정 시각만 본다 — 모든 속성을 실으면 Notion 이 행마다 수식 · 롤업을 계산한다.
       const allPages = await this.notionClient.queryAllDatabasePages(
         this.config.notion.databaseId!,
+        undefined,
+        undefined,
+        "title",
       );
       for (const page of allPages)
         titles.set(normalizeNotionId(page.id), this.notionClient.extractTitle(page));
