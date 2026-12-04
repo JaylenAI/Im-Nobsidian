@@ -144,6 +144,46 @@ describe("충돌 전략 merge", () => {
       expect(db.getByPath("Note.md")!.status).toBe("conflict");
       expect(notion.pages.get(pageId)!.body).toBe(OVERLAP);
     });
+
+    it("양쪽이 노트 끝에 문단을 더했으면 둘 다 둔다 — 로컬 먼저(P25)", async () => {
+      editBoth(`${BASE}\n로컬 추가\n`, `${BASE}\n원격 추가`);
+
+      const result = await orchestrator.sync();
+
+      expect(result.conflicts).toEqual([]);
+      expect(vault.read("Note.md")).toBe(`${BASE}\n로컬 추가\n\n원격 추가\n`);
+      expect(notion.pages.get(pageId)!.body).toContain("로컬 추가\n\n원격 추가");
+    });
+  });
+
+  describe("페이지 frontmatter(P25)", () => {
+    it("합친 노트도 값이 같은 키의 적은 모양을 지킨다 — 키 하나가 달라도 `tags: [a, b]` 가 줄마다 쓴 목록이 되지 않는다", async () => {
+      const orchestrator = new SyncOrchestrator(
+        mergeConfig(),
+        db,
+        notion.client as never,
+        vault.fs(),
+      );
+      const note = "---\ntags: [a, b]\nstatus: 할 일\n---\n첫 줄\n\n끝 줄\n";
+      vault.write("Note.md", note);
+      await orchestrator.push();
+      at("10:00:20");
+      await orchestrator.pull();
+      const pageId = db.getByPath("Note.md")!.notionPageId!;
+
+      at("10:02:00");
+      vault.write("Note.md", note.replace("status: 할 일", "status: 완료"));
+      notion.edit(pageId, (page) => {
+        page.body = page.body.replace("끝 줄", "끝 줄 원격");
+      });
+      at("10:03:00");
+      const result = await orchestrator.sync();
+
+      expect(result.conflicts).toEqual([]);
+      expect(vault.read("Note.md")).toBe(
+        "---\ntags: [a, b]\nstatus: 완료\n---\n첫 줄\n\n끝 줄 원격\n",
+      );
+    });
   });
 
   describe("DB 행", () => {
