@@ -34,7 +34,7 @@ const VAULT_UNKNOWN_PAIR_RE = new RegExp(
  * 북마크 캡션에서 `\` 로 escape 할 글자 — Notion 은 캡션을 마크다운으로 읽는다. `_i_` 는 기울임,
  * `\*` · `\[` · `\<` · `\$` 는 그 글자가 됐다(2026-10-21 실측).
  */
-const CAPTION_ESCAPED_CHAR_RE = /[\\*_<>`~[\]|${}]/g;
+export const CAPTION_ESCAPED_CHAR_RE = /[\\*_<>`~[\]|${}]/g;
 
 /** 태그를 Notion 의 블록과 맞출 열쇠 — 블록 주소는 블록 ID(페이지 칸 모양과 무관), 나머지는 값 그대로. */
 function blockKey(attr: string, value: string): string {
