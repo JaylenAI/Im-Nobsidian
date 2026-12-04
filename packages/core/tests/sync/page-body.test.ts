@@ -306,6 +306,22 @@ describe("notionBodyToObsidian — 북마크 (F-09)", () => {
     expect(client.getBookmarks).toHaveBeenCalledWith([BLOCK]);
     expect(md).toContain("[🔖 https://example.com/](https://example.com/)%%im-nobsidian:unknown:");
   });
+
+  it("코드 속 ``` 줄이 있는 코드 뒤의 북마크도 찾는다 — 코드 범위를 정한 뒤에 코드 밖을 본다", async () => {
+    const client = {
+      ...reader(new Map([[BLOCK, { url: "https://example.com/", caption: "캡션" }]])),
+      getCodeBlockTexts: vi.fn(async () => ["before\n```js\nnested();\n```\nafter"]),
+    };
+
+    const md = await notionBodyToObsidian(
+      client as never,
+      `앞\n\`\`\`markdown\nbefore\n\`\`\`js\nnested();\n\`\`\`\nafter\n\`\`\`\n${TAG}`,
+      PAGE_ID,
+    );
+
+    expect(client.getBookmarks).toHaveBeenCalledWith([BLOCK]);
+    expect(md).toContain("[🔖 캡션](https://example.com/)");
+  });
 });
 
 describe("너무 큰 페이지 — 레코드 수 한도(2026-10-02 changelog)", () => {
