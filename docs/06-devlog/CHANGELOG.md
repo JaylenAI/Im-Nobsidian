@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-04
+
 > 동기화가 처음부터 다시 하지 않는다(ADR-058). 첫 push 195초 → 63초, 주기 전체 대조 약 130초 → 64초(노트 150개 · 워크스페이스 페이지
 > 약 13.8k, 2026-12-04 실측). Notion 휴지통의 노트를 삭제 동기화가 꺼져 있어도 알린다.
 
@@ -14,7 +16,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   않고 모인다)를 `pnpm test` 에서 돌린다(ADR-065)
 
 - **Notion 보드 → Bases 칸반** — 보드를 카드가 아니라 칸반 보기로 받고, 수동 열 차례를 `groupOrder` 로 옮긴다(값 없는 열이 맨 앞 · ADR-064).
-  Obsidian 1.15.1 에서 Notion 차례(가나다순이 아니라)로 보이는 것을 확인. **릴리스 때 플러그인 최소 Obsidian 버전을 1.14.0 으로**(`manifest.json` · `versions.json` 을 새 버전과 함께 — 버전 검사가 둘이 같기를 요구한다)
+  Obsidian 1.15.1 에서 Notion 차례(가나다순이 아니라)로 보이는 것을 확인. **플러그인 최소 Obsidian 버전 1.14.0**(Bases 칸반)
 - **`sync.rowMoveColumns`(`add` · `omit`)** — 행을 다른 DB 로 옮길 때 대상 DB 에 열을 더할지(Q6). 플러그인 설정 「행을 옮길 때 대상 DB 에 열
   더하기」
 - **메타 DB(`sync.metaStore`, 기본 켬)** — 주석 · 접힌 콜아웃 · 표 정렬 · 한 줄 목록처럼 Notion 에 담기지 않는 표기를 동기화 루트 아래
