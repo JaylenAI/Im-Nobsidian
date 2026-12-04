@@ -30,6 +30,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Notion-Version 고정** — `2025-09-03` 을 코드 상수로 보낸다(SDK 기본값에 맡기지 않는다). SDK `@notionhq/client` 5.34, Node 22.13+.
   `pnpm test` 는 한 번 돌고 끝난다(감시는 `test:watch`)
 
+### Fixed
+
+- **코드 뒤의 북마크** — 코드 속에 ``` 줄이 있는 코드 블록 뒤의 북마크가 「🔖 Bookmark」 로 Notion 블록을 가리키던 것. 코드 범위를 정한
+  뒤에 북마크 · 사용자 멘션을 찾는다
+- **범위 최신 CI** — svelte 5.60 에서 모바일 시험 창이 main.js 를 띄우지 못하던 것(시험 창에 DOM 클래스가 없었다 — 앱은 영향 없음)
+
 ## [0.22.0] - 2026-11-02
 
 > 볼트의 파일은 DB 폴더 바로 아래를 빼고 모두 Notion 에 자리가 있다(P19 · ADR-057). DB 행 이름의 폴더 · 볼트 맨 위의 파일도 그

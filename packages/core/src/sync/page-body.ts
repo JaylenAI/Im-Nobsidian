@@ -10,7 +10,7 @@ import { bookmarkBlockIds } from "../converter/bookmark.js";
 import { notionEnhancedToObsidian } from "../converter/enhanced-md-converter.js";
 import { replaceMissingUnknownTags, unknownTagKeys } from "../converter/unknown-tag-fallback.js";
 import { mentionUserIds } from "../converter/mention.js";
-import { needsCodeBlockTexts } from "../converter/nested-code-fence.js";
+import { needsCodeBlockTexts, widenNestedCodeFences } from "../converter/nested-code-fence.js";
 import { isNotionValidationError, pageRecordLimitOf, type NotionClient } from "../notion/client.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { compactNotionId } from "../utils/id.js";
@@ -125,12 +125,15 @@ export async function notionBodyToObsidian(
   markdown: string,
   pageId: string,
 ): Promise<string> {
-  const ids = mentionUserIds(markdown);
-  const userNames = ids.length > 0 ? await client.getUserNames(ids) : undefined;
   const codeTexts = needsCodeBlockTexts(markdown)
     ? new Set(await client.getCodeBlockTexts(pageId))
     : undefined;
-  const bookmarkIds = bookmarkBlockIds(markdown);
+  // 멘션 · 북마크는 코드 밖의 것만 찾는다 — 코드 속 ``` 줄이 있으면 범위를 정한 뒤에야 코드 밖이 맞다. 그 전에는
+  // 코드의 진짜 닫는 줄이 새 코드를 열어 그 뒤의 북마크를 코드 안으로 보았다(2026-12-04 실측).
+  const outsideKnown = widenNestedCodeFences(markdown, codeTexts);
+  const ids = mentionUserIds(outsideKnown);
+  const userNames = ids.length > 0 ? await client.getUserNames(ids) : undefined;
+  const bookmarkIds = bookmarkBlockIds(outsideKnown);
   const bookmarks = bookmarkIds.length > 0 ? await client.getBookmarks(bookmarkIds) : undefined;
   return notionEnhancedToObsidian(markdown, { userNames, codeTexts, bookmarks });
 }
