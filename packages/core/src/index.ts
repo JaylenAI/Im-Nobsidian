@@ -262,6 +262,8 @@ export {
   lintRenderedMarkdown,
   RENDER_LINE_RULES,
   SEPARATOR_BODY,
+  judgeVaults,
+  VAULT_API_LIMITS,
 } from "./audit/index.js";
 export type {
   FidelityDefect,
@@ -282,6 +284,8 @@ export type {
   NestedFolderRecord,
   RenderFinding,
   RenderLineRule,
+  VaultApiLimit,
+  VaultJudgement,
 } from "./audit/index.js";
 
 // Utils
