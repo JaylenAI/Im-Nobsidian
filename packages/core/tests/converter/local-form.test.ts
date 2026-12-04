@@ -572,3 +572,28 @@ describe("pull — Obsidian 에서 깨져 보이는 로컬 표기는 남기지 �
     expect(pull("<details>\n<summary>요약</summary>\n\t세부 내용\n</details>", local)).toBe(local);
   });
 });
+
+describe("DB 행 frontmatter — 키 차례 · 지운 빈 값은 로컬 꼴로(P29)", () => {
+  const row = {
+    direction: "pull" as const,
+    path: "markdown-api" as const,
+    filePath: "DB/행.md",
+    parentMode: "database" as const,
+  };
+  const sent = (note: string) => sentForm(pipeline, note, row);
+
+  it("빈 값(false · 빈 글 · 빈 목록 · null)과 없는 키는 Notion 에서 같다", () => {
+    const full =
+      "---\n태그:\n  - 가\n완료: false\n메모: ''\n목록: []\n마감: null\n상태: 진행\n---\n\n본문\n";
+    expect(sent("---\n상태: 진행\n태그: [가]\n---\n\n본문\n")).toBe(sent(full));
+    expect(sent("---\n상태: 진행\n완료: true\n---\n\n본문\n")).not.toBe(sent(full));
+  });
+
+  it("받은 행은 로컬의 키 차례와 지운 키를 지킨다 — Notion 에서 고친 값은 받는다", () => {
+    const local = "---\n상태: 진행\n태그: [가]\n---\n\n본문\n";
+    const pulled = "---\n태그:\n  - 가\n완료: false\n상태: 완료\n---\n\n본문\n";
+    const restored = restoreLocalForm(pulled, local, sent);
+    expect(restored).toContain("상태: 완료");
+    expect(restored).not.toContain("완료: false");
+  });
+});

@@ -108,6 +108,11 @@ export function hasLocalOnlyForm(note: string): boolean {
   return found;
 }
 
+/** frontmatter 가 있는 노트. */
+function hasFrontmatter(note: string): boolean {
+  return /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(note);
+}
+
 /** 코드 밖 글에 받으면 바뀌는 표기 — 주석, 콜아웃 접힘 · 별칭, `<details>` · `<mark>`. */
 function localOnlyIn(text: string): boolean {
   if (/%%|<!--|<details[\s>]|<mark[\s>]/.test(text)) return true;
@@ -178,11 +183,13 @@ export class NotionMetaStore {
       const full = hashOf(note, allMarkers, layout);
       // 행이 이미 이 노트다 — 변환을 셈하지 않는다.
       if (known?.hash === full) continue;
+      // DB 행은 열이 스키마 차례 · 빈 값까지 다 적힌 꼴로 받는다 — 이 볼트에서 고쳐 올린 행은 frontmatter 의 차례 · 지운 키가
+      // 받는 꼴과 다를 수 있어 적는다(P29). 속성은 Notion 의 열이라 변환으로 셈하지 않는다.
       const wanted =
         markers.length > 0 ||
         layout !== undefined ||
         hasLocalOnlyForm(note) ||
-        (row !== true && this.lossy(note, path));
+        (row === true ? hasFrontmatter(note) : this.lossy(note, path));
       if (!wanted && (!known || known.hash === EMPTY_HASH)) continue;
       const text = wanted ? note : "";
       const markerText = wanted ? allMarkers : "";
