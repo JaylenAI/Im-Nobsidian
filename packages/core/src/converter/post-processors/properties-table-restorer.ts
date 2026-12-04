@@ -79,9 +79,12 @@ export class PropertiesTableRestorer implements Processor {
       string,
       unknown
     >;
+    // 제목은 페이지 제목이 정본이다 — 예전 push 가 블록에 적은 `title` 은 버린다. 받으면 Notion 에서 바꾼 제목 대신 블록의
+    // 옛 제목이 노트에 남고, 다음 push 가 Notion 제목을 그 옛 제목으로 되돌렸다(2026-12-04 실측).
+    const blockKeys = Object.fromEntries(Object.entries(parsed).filter(([key]) => key !== "title"));
     const properties: Record<string, unknown> = {
       ...received,
-      ...parsed,
+      ...blockKeys,
       ...(cover !== undefined ? { cover } : {}),
       ...(icon !== undefined ? { icon } : {}),
     };

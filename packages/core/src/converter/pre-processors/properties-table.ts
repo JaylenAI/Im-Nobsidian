@@ -23,8 +23,11 @@ export class PropertiesTableInjector implements Processor {
 
     // 아이콘 · 커버는 본문이 아니라 페이지의 아이콘 · 커버로 보낸다(`sync/page-decorations.ts`). 그렇게 읽을 수
     // 없는 값(다른 플러그인이 쓰는 `icon` 등)은 예전처럼 속성 블록에 둔다 — 버리면 사라진다.
+    // `title` 은 페이지 제목으로 보낸다(`noteTitle`) — 블록에도 적으면 Notion 에서 제목을 바꿔도 pull 이 블록의 옛 제목을
+    // 받고, 다음 push 가 그 옛 제목으로 Notion 제목을 되돌렸다(2026-12-04 실측).
     const filteredProps: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(properties)) {
+      if (key === "title") continue;
       if (isDecorationKey(key) && isDecorationValue(key, value)) continue;
       filteredProps[key] = value;
     }
