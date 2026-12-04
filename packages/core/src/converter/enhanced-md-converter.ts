@@ -70,6 +70,7 @@ import { DEFAULT_CALLOUT_TYPE, calloutIconOf, calloutTypeOf } from "./callout-ty
 import { startsWithParagraph } from "./nfm-to-blocks.js";
 import { quotedCodeToChildren } from "./quote-code.js";
 import { joinQuoteLines, splitQuoteBlocks } from "./quote-lines.js";
+import { calloutsToMeetingNotes, meetingNotesToCallouts } from "./meeting-notes.js";
 import { unescapeSafeLiteralDollars } from "./literal-dollar.js";
 import { unescapeAngleBrackets } from "./literal-angles.js";
 import { isNotionHostedFileUrl } from "../utils/notion-file-url.js";
@@ -122,6 +123,8 @@ export function notionEnhancedToObsidian(
   // 재적용하지 않는다. NFM raw 형태에만 의존하므로 어떤 변환보다 앞서도 안전하다.
   result = convertToggleHeadings(result);
   result = convertSyncedBlockRef(result);
+  // 회의록은 읽기 전용 콜아웃으로 — 아래 컨테이너 변환이 콜아웃으로 그린다(P29).
+  result = meetingNotesToCallouts(result);
   // 잇단 인용 블록은 따로 된 인용으로, 한 인용 안의 `<br>` 은 `>` 줄로(P29).
   result = splitQuoteBlocks(result, QUOTE_AFTER_CONTAINER);
   result = markQuoteAfterContainer(result);
@@ -193,6 +196,8 @@ function unescapeBrackets(content: string): string {
 export function obsidianToNotionEnhanced(obsidian: string): string {
   // 제목 아래로 내린 마커를 맨 먼저 제목 줄로 — 아래 변환은 제목 줄 끝의 마커만 안다.
   let result = liftHeadingMarkers(stripLargeFileLinks(obsidian));
+  // 회의록 콜아웃은 여는 태그로 — 안의 글은 API 로 쓸 수 없어 보내지 않는다(P29).
+  result = calloutsToMeetingNotes(result);
 
   // 일반 인용 안 코드를 인용의 자식으로 맨 먼저 꺼낸다 — 아래 변환이 모두 코드로 알아보게(S-23).
   result = quotedCodeToChildren(result);
