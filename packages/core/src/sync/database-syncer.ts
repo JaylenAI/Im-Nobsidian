@@ -41,6 +41,7 @@ import {
   remotePresence,
 } from "./remote-deletion.js";
 import { diffRowProperties } from "./row-properties.js";
+import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import { extractAliases, noteTitle, retitledInNotion } from "./note-title.js";
 import { createdDatabaseTitle } from "./database-creator.js";
 import { computeHash } from "../utils/hash.js";
@@ -259,6 +260,13 @@ export class DatabaseSyncer {
   readonly baseFileInfo: DbBaseFiles;
   /** DB 마다 지난 pull 이 본 속성 — Notion 에서 바꾼 속성 이름을 행 노트에 옮기는 근거(ADR-045). */
   private readonly schemaLedger: SchemaLedger;
+
+  /** 메타 DB(ADR-061) — 다른 볼트가 올린 행의 로컬 표기. */
+  private metaStore: NotionMetaStore | undefined;
+
+  useMetaStore(store: NotionMetaStore): void {
+    this.metaStore = store;
+  }
 
   private get decorations(): PageDecorations {
     return (this.decorationsCache ??= new PageDecorations(this.notionClient, this.imageHandler));
@@ -1723,6 +1731,16 @@ export class DatabaseSyncer {
 
     const rawProperties = (page as unknown as { properties: Record<string, unknown> }).properties;
     const properties = this.propertyMapper.fromNotionProperties(rawProperties);
+    const localContent = await readLocalNote(this.vaultFs, options?.localPath ?? filePath);
+    // 로컬 표기를 되살릴 노트 — 로컬 노트가 없거나 마지막 동기화 뒤 고치지 않았으면 다른 볼트가 올린 노트(ADR-061).
+    const meta = await formSourceOf(
+      this.metaStore,
+      page.id,
+      localContent,
+      this.stateDb.getByNotionId(page.id)?.contentHash ?? null,
+      computeHash,
+    );
+    const formLocal = meta?.note ?? localContent;
     properties.title = title;
 
     if (downloadMedia) {
@@ -1738,7 +1756,6 @@ export class DatabaseSyncer {
     const bodyFingerprint = remoteBodyFingerprint(mdResult.markdown);
     // 압축형 판정은 원시 export 기준(D1) — enhanced 변환 후에는 판정 불가
     const exportCompact = isCompactExport(mdResult.markdown);
-    const localContent = await readLocalNote(this.vaultFs, options?.localPath ?? filePath);
     // 행 이름의 폴더(`DB/행/`)의 파일은 행 페이지 끝에 「📁 이름」 으로 실린다 — 노트와 같다(ADR-056).
     const noteFiles = noteFolderFilesOfPage(
       this.stateDb,
@@ -1789,7 +1806,7 @@ export class DatabaseSyncer {
       {
         properties,
         notionExportCompact: exportCompact,
-        localContent,
+        localContent: formLocal,
         // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
         notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
       },

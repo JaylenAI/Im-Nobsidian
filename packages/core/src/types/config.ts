@@ -49,6 +49,8 @@ const DEFAULTS = {
     syncFiles: true,
     createDatabases: true,
     notifications: "silent" as NotificationMode,
+    /** 메타 DB(ADR-061) — 로컬에만 있는 표기를 Notion 에 두어 다른 볼트도 같은 꼴로 받는다. */
+    metaStore: true,
   },
   paths: {
     include: ["**/*"],
@@ -188,6 +190,7 @@ export const ConfigSchema = z.object({
     // 동기화가 만들고 고친 페이지가 알림을 보내나. silent 면 페이지 수정 · @멘션 · 사람 속성 알림을 보내지
     // 않는다 — 볼트를 새 워크스페이스로 올리면 사람 속성이 있는 행마다 그 사람에게 알림이 갔다.
     notifications: z.enum(NOTIFICATION_MODES).default(D.sync.notifications),
+    metaStore: z.boolean().default(D.sync.metaStore),
   }),
   paths: z.object({
     include: z.array(z.string()).default(() => [...D.paths.include]),

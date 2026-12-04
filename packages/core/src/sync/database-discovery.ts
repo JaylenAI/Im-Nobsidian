@@ -18,6 +18,7 @@ import {
 import { rewriteDbPlaceholders, type DbEmbedTarget } from "./db-placeholder-rewriter.js";
 import type { DatabasePullLedger } from "./remote-scan.js";
 import type { VaultFS } from "./vault-fs.js";
+import { META_DB_TITLE } from "./notion-meta-store.js";
 import { isDatabaseMode } from "./parent-mode.js";
 import {
   DISCOVERED_DBS_META_KEY,
@@ -43,6 +44,8 @@ type DiscoveredDbOutcome =
   | { kind: "ok"; config: DiscoveredDbConfig }
   | { kind: "linked"; originalDbId: string }
   | { kind: "inaccessible" }
+  /** 이 도구의 메타 DB(ADR-061) — 볼트로 받지 않는다. */
+  | { kind: "own" }
   | { kind: "error"; error: string };
 
 /**
@@ -485,7 +488,7 @@ export class DatabaseDiscovery {
           dirty.list = true;
         } else if (outcome.kind === "error") {
           retryLater(origId, parentPageId, outcome.error);
-        } else {
+        } else if (outcome.kind !== "own") {
           degrade(origId);
         }
       };
@@ -805,6 +808,7 @@ export class DatabaseDiscovery {
         }
         return { kind: "inaccessible" };
       }
+      if (info.title === META_DB_TITLE) return { kind: "own" };
       dbTitle = info.title;
     } catch (error) {
       // 삭제된 DB 도 404 → 접근 불가로 강등(재시도하지 않음). 그 외는 일시 오류로 본다.

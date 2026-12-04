@@ -1,6 +1,7 @@
 import type { ConversionPipeline } from "./pipeline.js";
 import type { ConversionContext } from "../types/convert.js";
-import { obsidianToNotionEnhanced } from "./enhanced-md-converter.js";
+import { notionEnhancedToObsidian, obsidianToNotionEnhanced } from "./enhanced-md-converter.js";
+import { isCompactExport } from "./post-processors/block-spacer.js";
 import { MATH_FENCE_RE, codeLineMask } from "../utils/md-regions.js";
 import { restoreChildTags, type ChildTag } from "./child-tags.js";
 import { nfmV1ToV2, nfmV2ToV1 } from "./nfm-v2.js";
@@ -48,6 +49,31 @@ export function sentForm(
     result.deferredCode,
     result.images,
   ]);
+}
+
+/**
+ * 이 노트를 올린 뒤 노트가 없는 볼트가 받을 글 — 받기 직전의 로컬 노트 · 보존 마커 없이. 다른 볼트가 같은 꼴로 받지 못하는
+ * 노트만 메타 DB 에 둔다(ADR-061). 블록 경로로 가는 노트는 셈하지 못해 null.
+ */
+export function freshPullForm(
+  pipeline: ConversionPipeline,
+  note: string,
+  context: Pick<ConversionContext, "filePath" | "parentMode">,
+): string | null {
+  const path = pipeline.selectPath(note);
+  if (path !== "markdown-api") return null;
+  const sent = pipeline.convertToNotion(note, {
+    direction: "push",
+    path,
+    filePath: context.filePath,
+    parentMode: context.parentMode,
+  });
+  const stored = storedForm(obsidianToNotionEnhanced(sent.content));
+  return pipeline.convertToMarkdown(
+    notionEnhancedToObsidian(stored),
+    { direction: "pull", path, filePath: context.filePath, parentMode: context.parentMode },
+    { properties: {}, notionExportCompact: isCompactExport(stored) },
+  );
 }
 
 /** 동기화 블록 참조의 url — 그룹 1 = 참조를 둔 페이지 조각, 2 = `#원본 블록 id`. */

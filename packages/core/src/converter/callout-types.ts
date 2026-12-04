@@ -33,6 +33,12 @@ const ICON_BY_TYPE = new Map(
   CALLOUT_ICONS.flatMap(([icon, types]) => types.map((type) => [type, icon] as const)),
 );
 
+/** 별칭인가 — 받으면 그 종류의 첫 이름으로 돌아온다(`faq` → `question`). */
+export function isCalloutAlias(type: string): boolean {
+  const icon = ICON_BY_TYPE.get(type.toLowerCase());
+  return icon !== undefined && TYPE_BY_ICON.get(icon) !== type.toLowerCase();
+}
+
 /** 아이콘이 가리키는 종류 — 표에 없는 아이콘이면 {@link DEFAULT_CALLOUT_TYPE}. */
 export function calloutTypeOf(icon: string): string {
   return TYPE_BY_ICON.get(icon) ?? DEFAULT_CALLOUT_TYPE;
