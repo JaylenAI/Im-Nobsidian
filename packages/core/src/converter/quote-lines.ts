@@ -93,7 +93,7 @@ export function splitQuoteBlocks(nfm: string, separator = ""): string {
       }
       if (CONTAINER_OPEN_RE.test(line)) depth++;
       else if (CONTAINER_CLOSE_RE.test(line)) depth = Math.max(0, depth - 1);
-      const m = depth === 0 ? NFM_QUOTE_RE.exec(line) : null;
+      const m: RegExpExecArray | null = depth === 0 ? NFM_QUOTE_RE.exec(line) : null;
       if (m && prevLead === m[1]!) {
         out.push(`${m[1]!}${separator}`);
       } else {
@@ -105,7 +105,7 @@ export function splitQuoteBlocks(nfm: string, separator = ""): string {
         out.push(line);
         continue;
       }
-      const lead = m[1]!;
+      const lead: string = m[1]!;
       prevLead = lead;
       out.push(`${lead}> ${m[2]!.replace(BR_RE, `\n${lead}> `)}`);
     }
