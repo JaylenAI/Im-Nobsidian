@@ -127,7 +127,7 @@ describe("발견한 DB 를 읽지 못하면 실패로 싣고 다음 pull 이 다
     const second = await orchestrator.pull();
 
     expect(second).toMatchObject({ created: 1, failed: [] });
-    expect(rows()).toEqual(["P/One/R1.md", "databases/Zero/R0.md"]);
+    expect(rows()).toEqual(["P/One/R1.md", "Zero/R0.md"]);
     expect(JSON.parse(db.getMeta("discovery_retry")!)).toEqual({ parents: [], dbs: [] });
   });
 
@@ -154,7 +154,7 @@ describe("발견한 DB 를 읽지 못하면 실패로 싣고 다음 pull 이 다
     const second = await orchestrator.pull();
 
     expect(second).toMatchObject({ created: 1, failed: [] });
-    expect(rows()).toEqual(["P/One/R1.md", "databases/Zero/R0.md"]);
+    expect(rows()).toEqual(["P/One/R1.md", "Zero/R0.md"]);
   });
 
   it("연결된 보기의 원본을 읽지 못해도 실패로 싣고 다음 pull 이 원본을 등록한다", async () => {
@@ -185,7 +185,7 @@ describe("발견한 DB 를 읽지 못하면 실패로 싣고 다음 pull 이 다
     const second = await orchestrator.pull();
 
     expect(second).toMatchObject({ created: 1, failed: [] });
-    expect(rows()).toEqual(["P/Zero/R0.md", "databases/One/R1.md"]);
+    expect(rows()).toEqual(["One/R1.md", "P/Zero/R0.md"]);
   });
 
   it("사라진 DB(404)는 실패가 아니다 — 대상에서 뺀다", async () => {
@@ -215,5 +215,43 @@ describe("발견한 DB 를 읽지 못하면 실패로 싣고 다음 pull 이 다
     expect(result.failed).toEqual([
       { path: "", operation: "update", error: expect.stringContaining("disk I/O error") },
     ]);
+  });
+
+  describe("루트 아래 DB 의 폴더(Q4)", () => {
+    const rootDb = () => {
+      notion.add(ZERO_DB, "R0", "", {});
+      notion.client.getChildDatabaseIds.mockImplementation(async (parentId: string) =>
+        parentId === ROOT ? [ZERO_DB] : [],
+      );
+    };
+
+    it("새 볼트는 Notion 의 자리 그대로 맨 위에 둔다", async () => {
+      rootDb();
+      await orchestrator.pull();
+      expect(rows()).toEqual(["Zero/R0.md"]);
+    });
+
+    it("`databases` 선반에 받아 둔 볼트는 새 DB 도 선반에 — 받은 DB 를 옮기지 않는다", async () => {
+      db.setMeta(
+        "discovered_dbs",
+        JSON.stringify([{ databaseId: ONE_DB, localFolder: "databases/One" }]),
+      );
+      notion.add(ONE_DB, "R1", "", {});
+      rootDb();
+      await orchestrator.pull();
+      expect(rows()).toEqual(["databases/One/R1.md", "databases/Zero/R0.md"]);
+    });
+
+    it("같은 이름의 페이지 폴더가 있으면 DB 폴더는 id 조각을 붙여 피한다 — 행과 노트가 섞이지 않는다", async () => {
+      const zero = notion.add(ROOT, "Zero", "폴더 노트 본문");
+      notion.add(zero.id, "Child", "자식 본문");
+      await orchestrator.pull();
+      expect(vault.read("Zero/Zero.md")).toBeDefined();
+
+      at("10:02:00");
+      rootDb();
+      await orchestrator.pull({ force: true });
+      expect(rows()).toEqual([`Zero (${ZERO_DB.replace(/-/g, "").slice(0, 8)})/R0.md`]);
+    });
   });
 });

@@ -18,6 +18,7 @@ import {
 import { rewriteDbPlaceholders, type DbEmbedTarget } from "./db-placeholder-rewriter.js";
 import type { DatabasePullLedger } from "./remote-scan.js";
 import type { VaultFS } from "./vault-fs.js";
+import { isFolderRecord, parentFolderOf } from "./folder-container.js";
 import { META_DB_TITLE } from "./notion-meta-store.js";
 import { isDatabaseMode } from "./parent-mode.js";
 import {
@@ -101,6 +102,9 @@ interface DiscoveryRegistry {
  * 찾는 길은 둘이다. 처음 한 번은 추적 페이지의 블록을 훑고, 그 뒤로는 pull 이 받은 페이지 본문의
  * `<database>` 태그와 행 본문의 보존 마커로 찾는다 — 페이지마다 요청하지 않는다.
  */
+/** 페이지가 쓰는 폴더의 점유자 — DB id 와 겹치지 않는 표시(새 DB 는 이 폴더를 피한다). */
+const PAGE_FOLDER_OWNER = "page-folder";
+
 export class DatabaseDiscovery {
   // pull 중 각 페이지 markdown(<database url=.../>)에서 추출한 인라인 DB 참조.
   // key: 하이픈 제거 databaseId, value: 그 DB가 박힌 부모 페이지 id.
@@ -403,11 +407,34 @@ export class DatabaseDiscovery {
     // 새로 등록하는 DB 는 대소문자만 다른 폴더도 피한다 — macOS · Windows 에서 한 폴더다(`pathKey`). 이미 적힌
     // 폴더는 위에서 그대로 둔다 — Linux 에서 따로 있던 두 폴더를 옮기지 않는다.
     const folderKeys = new Map([...folderOwner].map(([folder, id]) => [pathKey(folder), id]));
+    // 페이지가 쓰는 폴더 — 폴더 노트 · 자식 노트가 있는 폴더에 DB 를 두면 행과 노트가 섞인다. 맨 위에도 DB 폴더를
+    // 두면서(Q4) 페이지 폴더와 이름이 겹칠 수 있다.
+    const pageFolders = new Set(
+      this.stateDb
+        .getAll()
+        .filter((record) => record.fileType !== "db-row")
+        .flatMap((record) => {
+          const folder = isFolderRecord(record)
+            ? record.obsidianPath
+            : parentFolderOf(record.obsidianPath);
+          return folder ? [pathKey(folder)] : [];
+        }),
+    );
+    // 루트 아래 DB 의 폴더(Q4) — 새 볼트는 Notion 의 자리 그대로 맨 위, 이미 `databases` 선반에 받은 볼트는 선반에.
+    // 받은 DB 를 옮기지 않으려 볼트마다 처음 정한 것을 따른다.
+    const rootFolder = dbConfigs.some(
+      (c) => parentFolderOf(c.localFolder) === ROOT_DATABASES_FOLDER,
+    )
+      ? ROOT_DATABASES_FOLDER
+      : "";
     const claimFolder = (config: { databaseId: string; localFolder: string }): void => {
       config.localFolder = resolveDbFolderPath(
         config.localFolder,
         config.databaseId,
-        (f) => folderOwner.get(f) ?? folderKeys.get(pathKey(f)) ?? null,
+        (f) =>
+          folderOwner.get(f) ??
+          folderKeys.get(pathKey(f)) ??
+          (pageFolders.has(pathKey(f)) ? PAGE_FOLDER_OWNER : null),
       );
       folderOwner.set(config.localFolder, config.databaseId);
       folderKeys.set(pathKey(config.localFolder), config.databaseId);
@@ -479,7 +506,12 @@ export class DatabaseDiscovery {
       const registerOriginal = async (origNohyph: string): Promise<void> => {
         if (knownIds.has(origNohyph) || inaccessibleIds.has(origNohyph)) return;
         const origId = normalizeNotionId(origNohyph);
-        const outcome = await this.buildDiscoveredDbConfig(origId, parentPageId, notePathOf);
+        const outcome = await this.buildDiscoveredDbConfig(
+          origId,
+          parentPageId,
+          rootFolder,
+          notePathOf,
+        );
         knownIds.add(origNohyph);
         if (outcome.kind === "ok") {
           claimFolder(outcome.config);
@@ -500,7 +532,12 @@ export class DatabaseDiscovery {
         return;
       }
 
-      const outcome = await this.buildDiscoveredDbConfig(dbId, parentPageId, notePathOf);
+      const outcome = await this.buildDiscoveredDbConfig(
+        dbId,
+        parentPageId,
+        rootFolder,
+        notePathOf,
+      );
       knownIds.add(nohyph);
       if (outcome.kind === "ok") {
         claimFolder(outcome.config);
@@ -780,6 +817,8 @@ export class DatabaseDiscovery {
   private async buildDiscoveredDbConfig(
     dbId: string,
     parentPageId: string,
+    /** 부모를 볼트에 두지 않는 DB 의 폴더 — 맨 위(`""`)나 `databases` 선반. */
+    rootFolder: string,
     notePathOf: NotePathOf = (pageId) => this.stateDb.getByNotionId(pageId)?.obsidianPath ?? null,
   ): Promise<DiscoveredDbOutcome> {
     let dbTitle: string;
@@ -842,12 +881,12 @@ export class DatabaseDiscovery {
       safeName = parentName ? `${parentName}-DB` : `db-${dbId.replace(/-/g, "").slice(0, 8)}`;
     }
     if (!safeName) safeName = `db-${dbId.replace(/-/g, "").slice(0, 8)}`;
-    if (!parentFolder) parentFolder = ROOT_DATABASES_FOLDER;
+    if (!parentFolder) parentFolder = rootFolder;
     return {
       kind: "ok",
       config: {
         databaseId: dbId,
-        localFolder: `${parentFolder}/${safeName}`,
+        localFolder: parentFolder ? `${parentFolder}/${safeName}` : safeName,
       },
     };
   }
