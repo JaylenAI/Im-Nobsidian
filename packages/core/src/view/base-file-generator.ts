@@ -402,12 +402,26 @@ export class BaseFileGenerator {
 
     // 달력/타임라인은 격자·축을 못 살린다. 그래도 "시간 순서"라는 본래 의도는 남길 수
     // 있으므로, 명시 정렬이 없으면 날짜 속성 오름차순을 넣어 표로 격하한다.
-    if ((view.type === "calendar" || view.type === "timeline") && !result.sort?.length) {
+    if (view.type === "calendar" || view.type === "timeline") {
       const dateName =
         view.datePropertyName ??
         (view.datePropertyId ? this.resolvePropertyName(view.datePropertyId, schema) : undefined);
-      if (dateName) {
+      if (dateName && !result.sort?.length) {
         result.sort = [{ property: this.toNoteRef(dateName), direction: "ASC" }];
+      }
+      // 열 목록이 없는 보기(API 로 만든 보기 — 앱에서 만든 보기는 늘 싣는다, 2026-12-04 실측)는 이름만 보였다.
+      // 달력 · 타임라인이 칸에 놓던 날짜(타임라인은 끝 날짜까지)를 열로 둔다 — 날짜 순 표가 날짜를 보여야 한다.
+      if (dateName && !result.order) {
+        const endName = this.endDateNameOf(view, schema);
+        const dates = [dateName, ...(endName && endName !== dateName ? [endName] : [])].flatMap(
+          (name) => {
+            const end = rangeEnds.get(name);
+            return end === undefined
+              ? [this.toNoteRef(name)]
+              : [this.toNoteRef(name), this.toNoteRef(end)];
+          },
+        );
+        result.order = [BASES_TITLE, ...dates];
       }
     }
 
@@ -447,6 +461,19 @@ export class BaseFileGenerator {
   private propRef(ref: string): string {
     if (/^[A-Za-z0-9_][A-Za-z0-9_. ]*$/.test(ref) && !ref.endsWith(" ")) return ref;
     return `"${ref.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  }
+
+  /** 타임라인의 끝 날짜 속성 이름 — 보기 설정 원본(`configuration`)에만 있다. */
+  private endDateNameOf(
+    view: ViewConfig,
+    schema: Record<string, BasePropertySchema>,
+  ): string | undefined {
+    if (view.type !== "timeline") return undefined;
+    const raw = view.configuration ?? {};
+    const name = raw["end_date_property_name"];
+    if (typeof name === "string" && name !== "") return name;
+    const id = raw["end_date_property_id"];
+    return typeof id === "string" ? this.resolvePropertyName(id, schema) : undefined;
   }
 
   private resolvePropertyName(
