@@ -17,7 +17,8 @@
   "scripts": {
     "build": "pnpm -r run build",
     "dev": "pnpm -r run dev",
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:invariants": "vitest run --config packages/core/vitest.invariant.config.ts",
     "lint": "eslint packages/*/src --ext .ts,.tsx",
