@@ -17,7 +17,7 @@ import { SyncOrchestrator } from "../../src/sync/orchestrator.js";
 import { StateDB } from "../../src/state/state-db.js";
 import { DEFAULT_CONFIG } from "../../src/types/config.js";
 import type { Config, DatabaseSyncConfig } from "../../src/types/config.js";
-import { createConfig } from "../helpers/mock-orchestrator.js";
+import { createConfig, MOCK_BOT_USER_ID } from "../helpers/mock-orchestrator.js";
 import { MemoryVault, memoryNotion } from "../helpers/memory-sync.js";
 import { deferredCodeMarker } from "../../src/constants/markers.js";
 
@@ -172,6 +172,72 @@ describe("끊긴 갱신 이어 하기", () => {
 
       expect(pulled.conflicts).toHaveLength(1);
       expect(vault.read("Note.md")).toBe(EDITED.replace("첫 줄 로컬", "첫 줄 로컬 또"));
+    });
+  });
+
+  /**
+   * 같은 토큰을 쓰는 다른 볼트도 같은 봇이다 — 편집자로는 «이 도구가 쓰다 만 것» 과 가를 수 없다(P29 실측: 회의록 노트를 Notion
+   * 이 거절한 뒤 다른 볼트가 더한 줄을 이 볼트의 다음 push 가 지웠다).
+   */
+  describe("같은 봇의 다른 볼트", () => {
+    let orchestrator: SyncOrchestrator;
+    let pageId: string;
+    const body = () => notion.pages.get(pageId)!.body;
+
+    beforeEach(async () => {
+      orchestrator = new SyncOrchestrator(config(), db, notion.client as never, vault.fs());
+      vault.write("Note.md", "첫 줄\n\n끝 줄\n");
+      await orchestrator.push();
+      pageId = db.getByPath("Note.md")!.notionPageId!;
+      // pull 이 이 봇의 id 를 알아 둔다 — 실제 볼트처럼(끊긴 쓰기 판정은 편집자가 이 봇일 때만).
+      at("10:00:30");
+      expect(await orchestrator.pull()).toMatchObject({ conflicts: [], failed: [] });
+      at("10:01:00");
+      vault.write("Note.md", "첫 줄 로컬\n\n끝 줄\n");
+    });
+
+    it("Notion 이 거절한 push 는 기록을 남기지 않는다 — 뒤의 봇 편집을 덮어쓰지 않는다", async () => {
+      const replace = notion.client.replacePageMarkdown.getMockImplementation()!;
+      notion.client.replacePageMarkdown.mockImplementation(async () => {
+        throw Object.assign(new Error("would delete 1 meeting note(s)"), {
+          code: "validation_error",
+          status: 400,
+        });
+      });
+      expect((await orchestrator.push()).failed).toHaveLength(1);
+      notion.client.replacePageMarkdown.mockImplementation(replace);
+      expect(incompleteUpdates()).toEqual([]);
+
+      at("10:02:00");
+      notion.edit(
+        pageId,
+        (page) => {
+          page.body = `${page.body}\n\n다른 볼트가 더한 줄`;
+        },
+        MOCK_BOT_USER_ID,
+      );
+      at("10:03:00");
+      await orchestrator.push();
+
+      expect(body()).toContain("다른 볼트가 더한 줄");
+    });
+
+    it("응답을 잃은 push 의 기록도 한참 뒤의 봇 편집은 자기 것으로 보지 않는다", async () => {
+      expect((await pushDyingAfterBody(orchestrator)).failed).toHaveLength(1);
+      expect(incompleteUpdates()).toHaveLength(1);
+
+      at("10:20:00");
+      notion.edit(
+        pageId,
+        (page) => {
+          page.body = `${page.body}\n\n다른 볼트가 더한 줄`;
+        },
+        MOCK_BOT_USER_ID,
+      );
+      at("10:21:00");
+      await orchestrator.push();
+
+      expect(body()).toContain("다른 볼트가 더한 줄");
     });
   });
 

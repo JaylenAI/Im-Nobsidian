@@ -272,16 +272,16 @@ describe("`.base` 임베드 — 자식 DB 태그가 컨테이너 안 제자리�
 
 describe("왕복 — 받은 노트에서도 임베드가 컨테이너 안에 있다", () => {
   it.each([
-    ["이미지뿐인 토글", "> [!toggle]- 토글\n> ![[b.pdf]]\n\n다음"],
-    ["토글 속 칼럼", COLUMNS_IN_TOGGLE.replace(/\.png/g, ".pdf")],
-    ["겹친 콜아웃", "> [!tip] 겹친 콜아웃\n> > [!note] 안쪽\n> > ![[f.pdf]]\n\n다음"],
+    ["이미지뿐인 토글", "> [!toggle]- 토글\n> ![[b.pdf]]\n\n다음\n"],
+    ["토글 속 칼럼", `${COLUMNS_IN_TOGGLE.replace(/\.png/g, ".pdf")}\n`],
+    ["겹친 콜아웃", "> [!tip] 겹친 콜아웃\n> > [!note] 안쪽\n> > ![[f.pdf]]\n\n다음\n"],
   ])("%s — 노트 그대로", (_name, note) => {
     expect(roundTrip(note)).toBe(note);
   });
 
   it("콜아웃 본문 — 앞뒤 줄이 콜아웃에 남고 두 번째부터 고정된다", () => {
     const once = roundTrip("> [!note] 제목\n> 앞 줄\n> ![[a.pdf]]\n> 뒤 줄\n\n다음");
-    expect(once).toBe("> [!note] 제목\n> 앞 줄\n> ![[a.pdf]]\n>\n> 뒤 줄\n\n다음");
+    expect(once).toBe("> [!note] 제목\n> 앞 줄\n> ![[a.pdf]]\n>\n> 뒤 줄\n\n다음\n");
     expect(roundTrip(once)).toBe(once);
   });
 });

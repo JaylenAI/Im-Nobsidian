@@ -102,7 +102,8 @@ describe("pull — Notion 에 같은 모양으로 올라가는 자리는 로컬 
   ];
 
   it.each(FORMS)("%s", (_name, exported, local, canonical) => {
-    expect(pull(exported)).toBe(canonical);
+    // 받은 노트는 줄바꿈 하나로 끝난다(P29 · FinalNewline).
+    expect(pull(exported)).toBe(`${canonical.replace(/\n$/, "")}\n`);
     expect(pull(exported, local)).toBe(local);
     // 로컬 표기로 다시 올려도 Notion 은 그대로다.
     expect(sent(local)).toBe(sent(canonical));
@@ -126,14 +127,14 @@ describe("pull — 되살리지 않는 노트", () => {
   it("frontmatter 를 읽지 못하는 로컬 노트 — 받은 글 그대로, 경고 없이", () => {
     const warn = vi.fn();
     setLogger({ ...previous, warn });
-    expect(pull("문단", "---\na: [\n---\n문단\n")).toBe("문단");
+    expect(pull("문단", "---\na: [\n---\n문단\n")).toBe("문단\n");
     expect(warn).not.toHaveBeenCalled();
   });
 
   it("받은 글이 frontmatter 처럼 보이지만 읽지 못하면 — 받은 글 그대로", () => {
     // Notion 의 구분선 · 문단이 frontmatter 모양으로 받아진 노트. 읽지 못하는 노트끼리는 꼴을 견줄 수 없다 —
     // 견주면 로컬 문단이 Notion 에서 고친 문단을 덮는다.
-    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘");
+    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘\n");
   });
 });
 
@@ -569,5 +570,30 @@ describe("pull — Obsidian 에서 깨져 보이는 로컬 표기는 남기지 �
   it("<details> 는 사용자가 적는 HTML — 깨짐으로 보지 않고 로컬 표기로 둔다", () => {
     const local = "<details>\n<summary>요약</summary>\n\n세부 내용\n\n</details>\n";
     expect(pull("<details>\n<summary>요약</summary>\n\t세부 내용\n</details>", local)).toBe(local);
+  });
+});
+
+describe("DB 행 frontmatter — 키 차례 · 지운 빈 값은 로컬 꼴로(P29)", () => {
+  const row = {
+    direction: "pull" as const,
+    path: "markdown-api" as const,
+    filePath: "DB/행.md",
+    parentMode: "database" as const,
+  };
+  const sent = (note: string) => sentForm(pipeline, note, row);
+
+  it("빈 값(false · 빈 글 · 빈 목록 · null)과 없는 키는 Notion 에서 같다", () => {
+    const full =
+      "---\n태그:\n  - 가\n완료: false\n메모: ''\n목록: []\n마감: null\n상태: 진행\n---\n\n본문\n";
+    expect(sent("---\n상태: 진행\n태그: [가]\n---\n\n본문\n")).toBe(sent(full));
+    expect(sent("---\n상태: 진행\n완료: true\n---\n\n본문\n")).not.toBe(sent(full));
+  });
+
+  it("받은 행은 로컬의 키 차례와 지운 키를 지킨다 — Notion 에서 고친 값은 받는다", () => {
+    const local = "---\n상태: 진행\n태그: [가]\n---\n\n본문\n";
+    const pulled = "---\n태그:\n  - 가\n완료: false\n상태: 완료\n---\n\n본문\n";
+    const restored = restoreLocalForm(pulled, local, sent);
+    expect(restored).toContain("상태: 완료");
+    expect(restored).not.toContain("완료: false");
   });
 });

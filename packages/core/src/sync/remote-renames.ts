@@ -99,6 +99,17 @@ export class RemoteRenameFollower {
 
     const moves = await this.freeMoves(record, sanitizeFileName(title));
     if (moves === null) return skip("새 이름의 자리가 모두 차 있다");
+    // 볼트에서 지운 노트(옮길 것이 하나도 없다) — 기록의 자리만 새 이름으로 고친다. 그대로 두면 되살릴 때(Notion 에서도
+    // 고쳐 지우지 않았다) 옛 이름으로 돌아와 새 이름을 따른 다른 볼트와 갈렸다(P29 상태기계 시험).
+    if (moves.length > 0 && !(await this.anyExists(moves))) {
+      const renamed = { from: record.obsidianPath, to: finalPath(record.obsidianPath, moves) };
+      if (!dryRun) {
+        this.stateDb.updatePath(record.id, renamed.to);
+        const entry = this.stateDb.resolvePageId(record.notionPageId!);
+        if (entry) this.stateDb.upsertWikilink({ ...entry, obsidianPath: renamed.to, title });
+      }
+      return { renamed: { ...renamed, renamed: true }, moves: [] };
+    }
     for (const move of moves) {
       const blocked = await this.relocator.blocked(move);
       if (blocked) return skip(blocked);
@@ -114,6 +125,11 @@ export class RemoteRenameFollower {
       `[Im-Nobsidian] Notion 에서 바꾼 제목으로 노트 이름을 바꿈: ${renamed.from} → ${renamed.to}`,
     );
     return { renamed: { ...renamed, renamed: true }, moves };
+  }
+
+  private async anyExists(moves: readonly RemoteMove[]): Promise<boolean> {
+    for (const move of moves) if (await this.vaultFs.exists(move.from)) return true;
+    return false;
   }
 
   /** 지난 동기화 때와 지금 노트의 frontmatter — 폴더는 둘 다 없다. */

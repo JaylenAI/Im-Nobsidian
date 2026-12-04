@@ -75,7 +75,7 @@ describe("Node 없는 곳(모바일)의 main.js", { timeout: 30_000 }, () => {
     };
     const titles = () =>
       [...notion.pages.values()]
-        .filter((page) => !page.archived && page.id !== notion.root)
+        .filter((page) => !page.archived && page.id !== notion.root && !page.dataSource)
         .map((page) => page.title)
         .sort();
 
@@ -87,6 +87,12 @@ describe("Node 없는 곳(모바일)의 main.js", { timeout: 30_000 }, () => {
 
       expect(notion.unknown).toEqual([]);
       expect(titles()).toEqual(["노트", "폴더", "하위"]);
+      // 새 볼트가 빈 줄 없는 제목 뒤를 다르게 받으므로 꼴을 메타 DB 에 둔다(ADR-061) — 모바일도 같은 요청으로 만든다.
+      const meta = [...notion.databases.values()].filter((db) => db.title === "_im-nobsidian");
+      expect(meta).toHaveLength(1);
+      expect(
+        [...notion.pages.values()].filter((page) => page.dataSource === meta[0]!.dataSource),
+      ).toHaveLength(1);
       expect(world.notices.some((notice) => notice.includes("생성 2"))).toBe(true);
       expect(world.vault.files.has(STATE_DB)).toBe(true);
       expect(world.vault.files.has(`${STATE_DB}.tmp`)).toBe(false);

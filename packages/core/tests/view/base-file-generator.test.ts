@@ -260,6 +260,48 @@ describe("BaseFileGenerator", () => {
     expect(result.match(/property: Due\n {8}direction: ASC/g)).toHaveLength(2);
   });
 
+  it("열 목록이 없는 달력 · 타임라인은 날짜(타임라인은 끝 날짜까지)를 열로 둔다 (P29)", () => {
+    const base = makeOptions();
+    const result = generator.generate(
+      makeOptions({
+        schema: { ...base.schema, End: { id: "e1", type: "date" } },
+        viewsConfig: {
+          databaseId: "db-123",
+          databaseName: "Tasks",
+          lastSynced: "2026-01-01T00:00:00.000Z",
+          views: [
+            { id: "v4", name: "Calendar", type: "calendar", datePropertyName: "Due" },
+            {
+              id: "v5",
+              name: "Timeline",
+              type: "timeline",
+              datePropertyId: "d1",
+              configuration: {
+                type: "timeline",
+                date_property_id: "d1",
+                end_date_property_id: "e1",
+              },
+            },
+            {
+              id: "v8",
+              name: "Shown",
+              type: "calendar",
+              datePropertyName: "Due",
+              properties: [{ propertyId: "n1", propertyName: "Priority", visible: true }],
+            },
+          ],
+        },
+      }),
+    );
+
+    expect(result).toContain("name: Calendar\n    order:\n      - file.name\n      - Due\n");
+    expect(result).toContain(
+      "name: Timeline\n    order:\n      - file.name\n      - Due\n      - End\n",
+    );
+    // 앱에서 고른 열이 있으면 그것을 따른다.
+    expect(result).toContain("name: Shown\n    order:\n      - file.name\n      - Priority\n");
+  });
+
   it("미지원 뷰(form/chart)만 누락되고, 남는 뷰가 없으면 기본 table 로 대체한다", () => {
     const result = generator.generate(
       makeOptions({

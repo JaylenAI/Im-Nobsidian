@@ -462,13 +462,13 @@ export class PagePuller {
       return created;
     }
 
-    const fileType: "file" | "folder-note" = hasChildPages ? "folder-note" : "file";
-    const noteDir = hasChildPages
-      ? parentPath
-        ? `${parentPath}/${safeName}`
-        : safeName
-      : parentPath;
-    if (hasChildPages) await this.vaultFs.ensureFolder(noteDir);
+    // 노트를 올린 볼트가 폴더 옆에 두었으면(`X.md` + `X/`) 같은 자리에 — 하위 페이지는 `X/` 에 든다(P29 · 메타 DB).
+    const beside = hasChildPages && (await this.metaStore?.noteFor(pageId))?.layout === "beside";
+    const asFolderNote = hasChildPages && !beside;
+    const fileType: "file" | "folder-note" = asFolderNote ? "folder-note" : "file";
+    const childFolder = parentPath ? `${parentPath}/${safeName}` : safeName;
+    const noteDir = asFolderNote ? childFolder : parentPath;
+    if (hasChildPages) await this.vaultFs.ensureFolder(childFolder);
     const claim = await this.resolveUniqueFilePath(noteDir, safeName, pageId, { adopt: true });
     let filePath = claim.path;
     const render = async (path: string, local?: string) =>
@@ -1327,10 +1327,15 @@ export class PagePuller {
    * 옮기고 아직 Notion 에 반영하지 않은 노트는 Notion 제목이 옛 파일 이름을 따른다. 그 제목을
    * 새 파일의 `title` 로 적으면 push 가 그것을 «사용자가 정한 제목» 으로 보고, 이름 변경을
    * 제목에 반영하지 않는다(S-11).
+   *
+   * 파일 이름이 늘 제목을 따르는 볼트(`sync.renameOnTitleChange`)에서 옮기고 아직 올리지 않은 노트는 그 사이 Notion 제목이
+   * 바뀌었어도(다른 볼트가 이름을 바꿈) 적지 않는다 — 이 pull 은 이름 바꾸기를 다음 push 에 맡겼고, push 가 새 파일 이름을
+   * 제목으로 올린다. 적으면 두 볼트의 파일 이름이 말없이 갈렸다(P29 상태기계 시험).
    */
   private titleFollowsName(record: SyncRecord, title: string): boolean {
     if (extractTitle(record.obsidianPath) === title) return true;
     const op = this.stateDb.getIncompleteOpByState(record.id, "move");
+    if (op && this.config.sync.renameOnTitleChange) return true;
     const origin = moveOrigin(op?.payload ?? null);
     return origin !== null && followsFileName(title, origin);
   }
