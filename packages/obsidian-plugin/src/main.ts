@@ -98,6 +98,8 @@ export interface ImNobsidianSettings {
   createDatabases?: boolean;
   /** 동기화가 쓴 페이지가 사람에게 알림을 보내나(`sync.notifications`). 없으면 보내지 않는다(silent). */
   notifications?: Config["sync"]["notifications"];
+  /** 워크스페이스 요금제 — 60초 창마다 보낼 요청 수(`advanced.notionPlan`). 없으면 standard(Free · Plus). */
+  notionPlan?: Config["advanced"]["notionPlan"];
   /** DB 모드 — 볼트의 노트를 이 Notion DB 의 행으로 둔다(`notion.parentMode: database`). 비면 페이지 모드. 볼트 연결에만. */
   databaseId?: string;
   attachments: string;

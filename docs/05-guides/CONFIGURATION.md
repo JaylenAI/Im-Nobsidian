@@ -38,7 +38,8 @@
   },
   "advanced": {
     "concurrency": 3, // 동시에 기다리는 API 요청 수
-    "rateLimitIntervalMs": 350, // 요청 사이 최소 간격 (ms)
+    "notionPlan": "standard", // "standard"(Free · Plus) | "business"(Business · Enterprise) — 분당 요청 한도
+    "minRequestIntervalMs": 50, // 요청 사이 최소 간격 (ms)
     "maxRetries": 5, // API 재시도 횟수
     "timeoutMs": 30000, // API 타임아웃 (ms)
     // 그 밖의 값은 아래 「Advanced Settings」 — 보통 바꿀 일이 없다
@@ -284,15 +285,21 @@ DB 의 날짜시각 속성을 적고 보낼 시간대(IANA 이름, 예: `"Asia/S
 ### concurrency
 
 동시에 응답을 기다리는 요청 수(기본 3) — 느린 요청 하나 뒤에 다른 요청이 줄 서지 않게 합니다. 요청이 **나가는 빠르기**는
-`rateLimitIntervalMs` 가 정합니다. 칸을 늘려도 초당 요청 수는 늘지 않습니다(0.16 부터 — 그 전에는 칸 수만큼 한꺼번에 나가
+`notionPlan` · `minRequestIntervalMs` 가 정합니다. 칸을 늘려도 초당 요청 수는 늘지 않습니다(0.16 부터 — 그 전에는 칸 수만큼 한꺼번에 나가
 기본값이 초당 8회 남짓이 되었고, 큰 볼트의 첫 동기화가 429 를 거듭 맞았습니다).
 
-### rateLimitIntervalMs
+### notionPlan · minRequestIntervalMs
 
-요청이 나가는 최소 간격(ms, 기본 350 — 분당 약 171회). Notion 의 한도는 2026-09-09 부터 60초 고정 창에 Business · Enterprise
-분당 600회, 그 밖의 플랜 분당 180회입니다. 기본값은 모든 플랜에 맞춘 값입니다. Business 이상 워크스페이스라면 `120`(분당 500회)
-쯤으로 낮춰 큰 볼트의 첫 동기화를 줄일 수 있습니다 — Business 워크스페이스에서는 실측하지 않았습니다. 429 가 자주 보이면 이
-값을 올리세요.
+요청 빠르기는 Notion 의 한도를 따릅니다 — 60초 창에 Business · Enterprise 600회, 그 밖의 플랜 180회(2026-09-09 부터, 창 안에서는
+몰아 보내도 됩니다. 2026-12-04 실측: 180회까지 통과, 181번째 429).
+
+- `notionPlan`(기본 `"standard"`) — 워크스페이스의 요금제. 최근 60초에 보낸 요청이 한도의 95%(171 · 570)에 닿으면 창이 풀릴 때까지
+  기다립니다. Business · Enterprise 워크스페이스는 `"business"` 로 바꾸면 큰 볼트의 첫 동기화가 빨라집니다 — Business 워크스페이스에서는
+  실측하지 않았습니다. 플러그인은 설정의 「Notion 요금제」 입니다
+- `minRequestIntervalMs`(기본 50, 0–5000) — 요청 사이 최소 간격. 한도 안에서도 한 번에 몰리지 않게 띄웁니다. 429 가 보이면 올리세요
+
+0.23 전에는 `rateLimitIntervalMs`(기본 350)가 요청마다 350ms 를 띄웠습니다. 응답을 기다리는 시간이 이미 0.3–0.4초라 작은 동기화도
+한도의 절반 빠르기로 나갔습니다. 이 키는 0.23 부터 읽지 않습니다 — 350 이 아닌 값을 적어 두었으면 경고합니다.
 
 ### maxRetries · retryBaseDelayMs · retryBackoffFactor
 
@@ -315,7 +322,7 @@ API 실패 시 재시도 횟수(기본 5, 0–10)와 그 사이 대기. 대기�
 ### mediaConcurrency · mediaMaxRetries · mediaRetryBaseMs · fileConcurrency
 
 그림 · 미디어를 동시에 받는 수(기본 3), 받기 시도 수(기본 3, 0 은 1 로 본다)와 다시 받기 전 대기(기본 1000ms × 몇 번째 재시도인지), 첨부를 동시에 올리고
-받는 수(기본 2). 모두 최대 10. 늘려도 API 요청 빠르기는 `rateLimitIntervalMs` 가 정합니다.
+받는 수(기본 2). 모두 최대 10. 늘려도 분당 요청 수는 `notionPlan` 의 한도를 넘지 않습니다.
 
 ### maxFileSizeBytes
 

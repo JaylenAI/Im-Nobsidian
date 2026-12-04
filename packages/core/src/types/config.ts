@@ -5,6 +5,7 @@ import { DEFAULT_DOWNLOAD_TIMEOUT_MS } from "../utils/download-fetch.js";
 import { DEFAULT_ITEM_TIMEOUT_MS } from "../utils/deadline.js";
 import { NOTIFICATION_MODES, type NotificationMode } from "../notion/sdk-client.js";
 import { CONFLICT_STRATEGIES } from "./sync.js";
+import { NOTION_PLANS, type NotionPlan } from "../constants/notion-api.js";
 
 /** Notion 내부 통합 토큰의 머리 — 설정 검증과 CLI 의 입력 검사가 함께 읽는다. */
 export const NOTION_TOKEN_PREFIX = "ntn_";
@@ -59,7 +60,8 @@ const DEFAULTS = {
     timeoutMs: 30000,
     pageSize: BLOCK_CHILDREN_MAX,
     batchSize: BLOCK_CHILDREN_MAX,
-    rateLimitIntervalMs: 350,
+    notionPlan: "standard" as NotionPlan,
+    minRequestIntervalMs: 50,
     maxRetries: 5,
     retryBaseDelayMs: 1000,
     retryBackoffFactor: 2,
@@ -95,6 +97,12 @@ const RETIRED_SETTINGS: readonly {
     path: ["conversion", "preserveMarkers"],
     meant: (value) => value === false,
     note: "꺼도 바뀐 것이 없었습니다 — Notion 이 받지 못하는 기능은 늘 보존 마커로 남깁니다",
+  },
+  {
+    // 0.23 부터 요청 속도는 요금제의 60초 창 예산이 정한다. init 이 예전 기본값(350)을 적어 둔 파일이 많다.
+    path: ["advanced", "rateLimitIntervalMs"],
+    meant: (value) => value !== undefined && value !== 350,
+    note: "이제 쓰이지 않습니다 — 요청 속도는 advanced.notionPlan(요금제의 60초 창 예산)과 advanced.minRequestIntervalMs 가 정합니다",
   },
   {
     path: ["conversion", "frontmatterMapping"],
@@ -202,8 +210,10 @@ export const ConfigSchema = z.object({
     // 페이지네이션/블록 배치 (Notion API children append 상한 = 100)
     pageSize: z.number().min(1).max(BLOCK_CHILDREN_MAX).default(D.advanced.pageSize),
     batchSize: z.number().min(1).max(BLOCK_CHILDREN_MAX).default(D.advanced.batchSize),
-    // Rate limit 게이트 (요청 간 최소 간격, ms)
-    rateLimitIntervalMs: z.number().min(0).max(5000).default(D.advanced.rateLimitIntervalMs),
+    // 요청 한도 — 워크스페이스 요금제의 60초 창 예산(constants/notion-api.ts). Business · Enterprise 는 "business"
+    notionPlan: z.enum(NOTION_PLANS).default(D.advanced.notionPlan),
+    // 요청 사이 최소 간격(ms) — 창 예산 안에서도 한꺼번에 쏟지 않게
+    minRequestIntervalMs: z.number().min(0).max(5000).default(D.advanced.minRequestIntervalMs),
     // API 재시도 (지수 백오프: retryBaseDelayMs * retryBackoffFactor^attempt)
     maxRetries: z.number().min(0).max(10).default(D.advanced.maxRetries),
     retryBaseDelayMs: z.number().min(100).max(10000).default(D.advanced.retryBaseDelayMs),

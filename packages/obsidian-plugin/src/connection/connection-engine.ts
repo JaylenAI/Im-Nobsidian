@@ -171,6 +171,10 @@ export class ConnectionEngine {
           settings.downloadMedia === false ? "skip" : DEFAULT_CONFIG.conversion.imageDownload,
         ...(settings.timeZone ? { timeZone: settings.timeZone } : {}),
       },
+      advanced: {
+        ...DEFAULT_CONFIG.advanced,
+        notionPlan: settings.notionPlan ?? DEFAULT_CONFIG.advanced.notionPlan,
+      },
     };
 
     const client = NotionClient.fromConfig(config, obsidianFetch);
