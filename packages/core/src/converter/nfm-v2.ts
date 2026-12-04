@@ -1307,8 +1307,8 @@ const V1_INLINE_TAG_RE = /^<\/?(?:span|br|mention-[a-z-]+|unknown_mention)(?=[\s
 
 /**
  * v1 은 글자로 두지만 v2 는 문법으로 읽는 것을 escape 한다(2026-12-04 실측): 모르는 태그(`<details>` · `<tab>` —
- * v2 는 «`<tab>` 은 `<tabs>` 안에» · «닫지 않은 `<p>`» 로 본문 전체를 거절했다), 맨 `$`(v1 의 수식은
- * `$\`…\`$` 뿐), HTML 글자 참조(`&amp;` — v2 는 `&` 로 푼다).
+ * v2 는 «`<tab>` 은 `<tabs>` 안에» · «닫지 않은 `<p>`» 로 본문 전체를 거절했다), 수식이 아닌 `$`(v1 이 수식으로
+ * 읽은 것은 {@link maskV1Math} 가 먼저 뺀다), HTML 글자 참조(`&amp;` — v2 는 `&` 로 푼다).
  */
 function escapeV2Only(text: string): string {
   let out = "";
@@ -1327,6 +1327,55 @@ function escapeV2Only(text: string): string {
   return out;
 }
 
+/** 글자 · 숫자 · `_` — v1 은 이 글자에 붙은 `$` 를 수식의 시작 · 끝으로 보지 않는다(한글은 붙어도 된다). */
+const V1_MATH_WORD_RE = /[A-Za-z0-9_]/;
+
+/**
+ * v1 이 수식으로 읽는 맨 `$x$` · `$$x$$` 를 `mask` 로 바꾼다 — v2 는 규칙이 느슨해 같은 글을 다른 곳에서 수식으로 읽는다
+ * (`a $ b $` · `a$x$` · `$x$y` · `$5, then $x$` 는 v1 에서 글자, v2 에서 수식). 2026-12-04 실측한 v1 의 규칙:
+ *  - 여는 `$` 앞은 영문 · 숫자 · `_` 가 아니고 뒤는 빈칸이 아니다
+ *  - 닫는 `$` 는 바로 다음 `$` 다 — 그 앞이 빈칸이거나 뒤가 영문 · 숫자 · `_` 면 닫지 못하고, 연 `$` 는 글자로 남는다
+ *  - `$$x$$` 도 수식이다
+ * 나머지 `$` 는 {@link escapeV2Only} 가 escape 한다.
+ */
+function maskV1Math(text: string, mask: (expr: string) => string): string {
+  let out = "";
+  let i = 0;
+  const word = (ch: string | undefined) => ch !== undefined && V1_MATH_WORD_RE.test(ch);
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === "\\") {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (c !== "$" || word(text[i - 1])) {
+      out += c;
+      i += 1;
+      continue;
+    }
+    const double = text[i + 1] === "$";
+    const mark = double ? "$$" : "$";
+    const from = i + mark.length;
+    const close = text.indexOf(mark, from);
+    const expr = close < 0 ? "" : text.slice(from, close);
+    const closes =
+      close > from &&
+      !/\s/.test(text[from]!) &&
+      !/\s/.test(text[close - 1]!) &&
+      !word(text[close + mark.length]) &&
+      !(double && expr.includes("$"));
+    if (closes) {
+      out += mask(expr);
+      i = close + mark.length;
+    } else {
+      out += mark;
+      i = from;
+    }
+  }
+  return out;
+}
+
 function inlineV2(v1: string): string {
   // 인라인 수식 먼저 — 몸통이 백틱이라 코드 조각으로 읽히지 않게.
   // 자리표 — 글에 나오지 않는 사용자 영역 글자(U+E000).
@@ -1336,7 +1385,12 @@ function inlineV2(v1: string): string {
     return `\uE000${maths.length - 1}\uE000`;
   });
   const done = outsideCode(masked, (part) =>
-    escapeV2Only(part)
+    escapeV2Only(
+      maskV1Math(part, (expr) => {
+        maths.push(expr);
+        return `\uE000${maths.length - 1}\uE000`;
+      }),
+    )
       .replace(/<br\s*\/?>/g, "<br />")
       .replace(
         /<mention-(page|database|data-source|agent|user)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*(?:\/>|>((?:\\.|[^<])*)<\/mention-\1>)/g,
