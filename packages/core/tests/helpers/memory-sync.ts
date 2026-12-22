@@ -418,11 +418,25 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
     touch(id).body = markdown;
     return { markdown: markdownOf(id), truncated: false, unknown_block_ids: [] };
   });
-  client.getPageMarkdown.mockImplementation(async (id: string) => ({
-    markdown: markdownOf(id),
-    truncated: false,
-    unknown_block_ids: [],
-  }));
+  client.getPageMarkdown.mockImplementation(async (id: string) => {
+    const markdown = markdownOf(id);
+    return {
+      markdown,
+      truncated: false,
+      unknown_block_ids: [],
+      ...(markdown === "" ? {} : { raw: markdown }),
+    };
+  });
+  // 옛 글을 본문의 «한 조각» 으로 찾아 바꾼다 — 바깥에 더해진 글은 남고, 없거나 여럿이면 쓰지 않는다(2026-12-22 실측).
+  client.swapPageMarkdown.mockImplementation(async (id: string, raw: string, markdown: string) => {
+    const around = markdownOf(id).split(raw);
+    if (around.length !== 2) return null;
+    await client.replacePageMarkdown(id, markdown);
+    const [before, after] = around.map((part) => part.replace(/\n?<page url=[^\n]*<\/page>/g, ""));
+    const page = find(id);
+    page.body = `${before}${page.body}${after}`;
+    return { markdown: markdownOf(id), truncated: false, unknown_block_ids: [] };
+  });
   client.archivePage.mockImplementation(async (id: string) => {
     touch(id).archived = true;
   });

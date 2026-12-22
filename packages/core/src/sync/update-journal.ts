@@ -1,5 +1,6 @@
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { SyncRecord } from "../types/sync.js";
+import { RemoteBodyChangedError } from "./body-guard.js";
 import type { RemotePageStamp } from "./remote-observation.js";
 import {
   isNotionAccessDenied,
@@ -20,7 +21,8 @@ function refusedOutright(error: unknown): boolean {
     isNotionValidationError(error) ||
     isNotionBadRequest(error) ||
     isNotionObjectNotFound(error) ||
-    isNotionAccessDenied(error)
+    isNotionAccessDenied(error) ||
+    error instanceof RemoteBodyChangedError
   );
 }
 

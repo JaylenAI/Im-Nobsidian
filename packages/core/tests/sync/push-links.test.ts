@@ -183,7 +183,7 @@ describe("push 의 링크 (Phase 3)", () => {
       const pageC = db.getByPath("C.md")!.notionPageId!;
 
       const replace = notion.client.replacePageMarkdown.getMockImplementation()!;
-      let refusals = 2; // 첫 시도와 재시도
+      let refusals = 6; // 첫 시도와 재시도 — 견주어 바꾸는 쓰기가 한 번에 세 번까지 보낸다
       notion.client.replacePageMarkdown.mockImplementation(async (id: string, markdown: string) => {
         if (id === pageC && refusals-- > 0)
           throw Object.assign(new Error("Bad Gateway"), { status: 502 });
