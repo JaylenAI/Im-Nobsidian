@@ -424,8 +424,9 @@ export function replaceOutsideCode(
   content: string,
   re: RegExp,
   replace: (match: string, ...groups: string[]) => string,
+  skip: ReadonlyArray<readonly [number, number]> = [],
 ): string {
-  const code = codeRanges(content);
+  const code = [...codeRanges(content), ...skip];
   return content.replace(re, (match: string, ...rest: unknown[]) => {
     const at = rest.findIndex((arg) => typeof arg === "number");
     if (isInsideRanges(code, rest[at] as number)) return match;

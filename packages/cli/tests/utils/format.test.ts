@@ -26,6 +26,7 @@ import {
   lastFullScanText,
   localDateTime,
   LISTED_ITEMS,
+  overLimitSkipLines,
   readOnlySkipLines,
   remoteDeletionHint,
   restoredLines,
@@ -147,6 +148,17 @@ describe("readOnlySkipLines", () => {
   it("없으면 아무 줄도 없다", () => {
     expect(readOnlySkipLines(undefined)).toEqual([]);
     expect(readOnlySkipLines([])).toEqual([]);
+  });
+});
+
+describe("overLimitSkipLines", () => {
+  it("개수 한도를 넘은 속성을 노트별로 — 줄이면 올린다고 말한다", () => {
+    const lines = overLimitSkipLines([
+      { path: "db/가.md", properties: [{ name: "담당", limit: 1, given: 3 }] },
+    ]);
+    expect(lines[0]).toContain("속성 1개는 Notion 이 받는 개수를 넘어 올리지 않았습니다");
+    expect(lines[1]).toBe("  db/가.md — 담당(3개 · 1개까지)");
+    expect(overLimitSkipLines(undefined)).toEqual([]);
   });
 });
 

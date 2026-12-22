@@ -1,4 +1,5 @@
 import { VaultFileIndex } from "./vault-file-index.js";
+import { resolveRelativeLink } from "../utils/link-target.js";
 import { createHash } from "node:crypto";
 import type { UploadedFile } from "../notion/property-mapper.js";
 import { Sema } from "async-sema";
@@ -586,7 +587,9 @@ export class ImageHandler {
     customFetch?: typeof globalThis.fetch,
     options?: MediaOptions,
     private readonly stateDb?: IStateDB,
+    folder = "",
   ) {
+    this.linkPrefix = folder === "" ? "" : `${folder}/`;
     this.customFetch = customFetch;
     const defaults = DEFAULT_CONFIG.advanced;
     this.concurrency = options?.concurrency ?? defaults.mediaConcurrency;
@@ -685,7 +688,7 @@ export class ImageHandler {
    * ① 파일명이 실제 업로드된 파일명과 같고 ② 볼트에 그 파일이 실재할 때만 인정한다.
    * 둘 중 하나라도 어긋나면 null 을 돌려 기존 다운로드 경로로 떨어진다.
    *
-   * ②의 실재 확인은 push 와 **같은 후보 사다리**(노트 폴더 → 루트 → attachments/)를
+   * ②의 실재 확인은 push 와 **같은 후보 사다리**({@link vaultCandidates})를
    * 쓴다 — 위키링크는 파일명만 적는 게 관례라 볼트 루트만 보면 노트 옆 파일을 놓친다.
    */
   private async resolveOriginalTarget(
@@ -1401,9 +1404,9 @@ export class ImageHandler {
   }
 
   /**
-   * 임베드 경로가 가리킬 수 있는 볼트 실제 파일 후보를 우선순위대로 만든다(F23).
-   * Obsidian 위키링크 임베드는 노트 옆 파일을 파일명만으로 참조하는 게 관례라
-   * 노트 폴더 → 볼트 루트 → attachments/ 순. 세 곳에 없으면 볼트 어디서든 이름으로 찾는다({@link VaultFileIndex}).
+   * 임베드가 가리킬 수 있는 볼트 파일 — Obsidian 이 여는 차례대로(ADR-075 · 076): 볼트 맨 위 기준 그 경로 → 볼트 어디서든
+   * 그 이름 · 경로로 끝나는 것({@link VaultFileIndex}). 목록에 없는 파일(동기화에서 뺀 것 등)은 노트 폴더 → 첨부 폴더에서
+   * 한 번 더 찾는다. `./` · `../` 로 적은 것은 노트 폴더 기준의 그 경로 하나다.
    *
    * push(업로드)와 pull(원본 복원)이 **같은 사다리**를 봐야 왕복이 닫힌다. 예전에는
    * pull 쪽이 볼트 루트만 확인해서, `__e2e_probe__/노트.md` 안의 `![[t-img.png]]` 는
@@ -1411,17 +1414,28 @@ export class ImageHandler {
    * 새로 받았다(실측) — 왕복할 때마다 첨부가 한 벌씩 늘어난다.
    */
   private async *vaultCandidates(localPath: string, noteFolder?: string): AsyncGenerator<string> {
-    const ladder: string[] = [];
-    if (noteFolder && !localPath.includes("/")) {
-      ladder.push(`${noteFolder}/${localPath}`);
+    const beside = noteFolder ? `${noteFolder}/` : "";
+    // 노트의 이름은 뜻이 없다 — 폴더만 본다
+    const source = `${beside}_`;
+    const resolved = resolveRelativeLink(localPath, this.linkPrefix + source);
+    if (resolved === null) return;
+    const seen = new Set<string>();
+    const fresh = (path: string): boolean => !seen.has(path) && !!seen.add(path);
+
+    const exact = resolved.replace(/^\/+/, "");
+    const own = exact.startsWith(this.linkPrefix) ? exact.slice(this.linkPrefix.length) : null;
+    if (own !== null && fresh(own)) yield own;
+    for (const found of await this.fileIndex.find(localPath, source, this.linkPrefix)) {
+      if (fresh(found)) yield found;
     }
-    ladder.push(localPath, `${this.attachmentFolder}/${localPath}`);
-    yield* ladder;
-    // 세 곳에서 찾지 못했을 때만 — Obsidian 처럼 볼트 어디서든 이름(경로 끝)으로 찾는다
-    for (const found of await this.fileIndex.find(localPath, noteFolder)) {
-      if (!ladder.includes(found)) yield found;
+    if (exact !== localPath) return;
+    for (const fallback of [beside + exact, `${this.attachmentFolder}/${exact}`, exact]) {
+      if (fresh(fallback)) yield fallback;
     }
   }
+
+  /** 이 연결의 폴더(`폴더/`) — 노트의 링크는 볼트 맨 위 기준이고 파일은 이 폴더 기준으로 읽는다. */
+  private readonly linkPrefix: string;
 
   private indexOfFiles: VaultFileIndex | null = null;
 

@@ -1,20 +1,20 @@
 import type { PageObjectResponse } from "@notionhq/client/build/src/api-endpoints.js";
 import {
+  ARCHIVED_KEY,
   DECORATION_KEYS,
   DECORATION_LABELS,
-  coverSource,
-  iconSource,
+  decorationSource,
   isDecorationValue,
   type DecorationKey,
   type DecorationSource,
 } from "../notion/decoration-values.js";
-import { isNotionValidationError, type NotionClient } from "../notion/client.js";
+import { isArchived, isNotionValidationError, type NotionClient } from "../notion/client.js";
 import { isEmptyFrontmatterValue, plainFrontmatterValue } from "../utils/frontmatter.js";
 import { getLogger } from "../utils/logger.js";
 import type { ImageHandler } from "./image-handler.js";
 
 /**
- * 페이지 · 행의 아이콘 · 커버를 frontmatter 의 `icon` · `cover` 로 받고 보낸다. 값의 꼴은
+ * 페이지 · 행의 아이콘 · 커버 · 보관을 frontmatter 의 `icon` · `cover` · `notion-archived` 로 받고 보낸다. 값의 꼴은
  * `notion/decoration-values.ts`.
  *
  * 예전에는 행만 받고(Notion 아이콘의 색은 버렸다) 아무것도 보내지 않았다 — 볼트에서 바꾼 아이콘은 Notion 에
@@ -42,8 +42,8 @@ export class PageDecorations {
     page: PageObjectResponse,
     baseName: string,
     download: boolean,
-  ): Promise<Partial<Record<DecorationKey, string>>> {
-    const out: Partial<Record<DecorationKey, string>> = {};
+  ): Promise<PulledDecorations> {
+    const out: PulledDecorations = {};
     // 커버 → 아이콘 차례 — 예전 버전이 행에 적던 차례다.
     const cover = this.notionClient.extractCover(page);
     if (cover) {
@@ -60,6 +60,7 @@ export class PageDecorations {
           : null;
       out.icon = local ? `[[${local}]]` : icon.value;
     }
+    if (isArchived(page)) out[ARCHIVED_KEY] = true;
     return out;
   }
 
@@ -73,6 +74,7 @@ export class PageDecorations {
    *   예전 버전이 아이콘 · 커버를 본문 속성 블록으로 보냈거나 보내지 못한 것이다 — 그대로 두면 이번 push 가
    *   속성 블록에서 빼면서 Notion 에서 사라진다. `base` 가 없으면 원격과 견주고(원격을 로컬로 맞출 때), 둘 다
    *   없으면(새 페이지) 적힌 것을 모두 보낸다.
+   * @param among 이 키들만 — 새 페이지는 본문을 다 채운 뒤에 보관한다.
    * @returns 바꿨으면 바꾼 뒤의 페이지, 보낸 것이 없으면 null
    */
   async push(
@@ -80,8 +82,9 @@ export class PageDecorations {
     path: string,
     current: Readonly<Record<string, unknown>>,
     against: DecorationBaseline,
+    among: readonly DecorationKey[] = DECORATION_KEYS,
   ): Promise<PageObjectResponse | null> {
-    const changed = DECORATION_KEYS.filter((key) => this.changed(key, current[key], against));
+    const changed = among.filter((key) => this.changed(key, current[key], against));
     const body = await this.requests(current, path, changed);
     const keys = Object.keys(body);
     if (keys.length === 0) return null;
@@ -108,7 +111,10 @@ export class PageDecorations {
       if (!isNotionValidationError(error)) throw error;
       getLogger().warn(
         `[Im-Nobsidian] Notion 이 거절한 꾸밈(${Object.keys(body)
-          .map((key) => DECORATION_LABELS[key as DecorationKey])
+          .map(
+            (key) =>
+              DECORATION_LABELS[key === "is_archived" ? ARCHIVED_KEY : (key as DecorationKey)],
+          )
           .join(" · ")}) — ${path}: ${error instanceof Error ? error.message : String(error)}`,
       );
       return undefined;
@@ -116,7 +122,8 @@ export class PageDecorations {
   }
 
   /**
-   * `keys` 의 값을 보낼 요청으로 — `{ icon?, cover? }`, 비운 값은 null. 보낼 수 없는 값은 알리고 뺀다.
+   * `keys` 의 값을 보낼 요청으로 — `{ icon?, cover?, is_archived? }`, 비운 값은 null(보관은 false). 보낼 수 없는 값은
+   * 알리고 뺀다.
    * 볼트 파일은 여기서 올린다.
    *
    * @param path 알림에 적을 곳 · 볼트 파일을 먼저 찾을 노트
@@ -128,7 +135,7 @@ export class PageDecorations {
   ): Promise<Record<string, unknown>> {
     const body: Record<string, unknown> = {};
     for (const key of keys) {
-      const source = key === "icon" ? iconSource(values[key]) : coverSource(values[key]);
+      const source = decorationSource(key, values[key]);
       const request = await this.requestOf(source, path);
       if (request === undefined) {
         if (source.kind === "invalid") {
@@ -138,14 +145,19 @@ export class PageDecorations {
         }
         continue;
       }
-      body[key] = request;
+      if (key === ARCHIVED_KEY) body.is_archived = source.kind === "request";
+      else body[key] = request;
     }
     return body;
   }
 
   private changed(key: DecorationKey, value: unknown, against: DecorationBaseline): boolean {
     if (against.base) {
-      if (!sameText(against.base[key], value)) return true;
+      const before = against.base[key];
+      if (
+        key === ARCHIVED_KEY ? archivedIn(before) !== archivedIn(value) : !sameText(before, value)
+      )
+        return true;
       // 원격에 «없을» 때만 — 받기 전 버전의 볼트는 원격에 있는 아이콘을 적지 않았거나(페이지) 색을 뺐다(행).
       // 그런 노트와 원격이 다르다고 보내면 Notion 의 아이콘을 지우거나 회색으로 바꾼다.
       return (
@@ -158,6 +170,8 @@ export class PageDecorations {
     if (against.remote) {
       return !sameDecoration(remoteDecorationOf(this.notionClient, against.remote, key), value);
     }
+    // 새 페이지는 보관하지 않은 채로 생긴다 — `false` 를 보내지 않는다.
+    if (key === ARCHIVED_KEY) return isDecorationValue(key, value);
     return !isEmptyFrontmatterValue(plainFrontmatterValue(value));
   }
 
@@ -205,6 +219,13 @@ export class PageDecorations {
   }
 }
 
+/** {@link PageDecorations.pulled} 가 받은 것 — frontmatter 에 적는 꼴. 없는 것은 키가 없다. */
+export interface PulledDecorations {
+  icon?: string;
+  cover?: string;
+  [ARCHIVED_KEY]?: true;
+}
+
 /** {@link PageDecorations.push} 가 무엇과 견주나. */
 export interface DecorationBaseline {
   /** 지난 동기화 때의 frontmatter. */
@@ -216,7 +237,7 @@ export interface DecorationBaseline {
 }
 
 /**
- * 원격 페이지의 아이콘 · 커버가 `frontmatter` 에 적힌 그대로인가 — {@link PageDecorations.pulled} 가 적는
+ * 원격 페이지의 아이콘 · 커버 · 보관이 `frontmatter` 에 적힌 그대로인가 — {@link PageDecorations.pulled} 가 적는
  * 모양으로 견준다(N-05). Notion 에 올린 파일은 읽을 때마다 주소가 바뀌고(서명) 볼트로 내려받아 적으므로,
  * 있는지만 견준다.
  */
@@ -230,11 +251,19 @@ export function decorationsUnchanged(
   );
 }
 
+/** 원격의 꾸밈 하나 — `value` 는 frontmatter 에 적는 꼴이다. */
+interface RemoteDecoration {
+  /** Notion 에 올린 파일인가 — 읽을 때마다 주소가 바뀐다. */
+  readonly uploaded: boolean;
+  readonly value: string | true;
+}
+
 function remoteDecorationOf(
   notionClient: NotionClient,
   page: PageObjectResponse,
   key: DecorationKey,
-): { readonly uploaded: boolean; readonly value: string } | null {
+): RemoteDecoration | null {
+  if (key === ARCHIVED_KEY) return isArchived(page) ? { uploaded: false, value: true } : null;
   if (key === "icon") {
     const icon = notionClient.extractIcon(page);
     return icon === null ? null : { uploaded: icon.type === "file", value: icon.value };
@@ -247,13 +276,18 @@ function remoteDecorationOf(
  * 원격 아이콘 · 커버 하나가 frontmatter 에 적힌 값과 같은가. Notion 에 올린 파일(`uploaded`)은 있는지만
  * 본다. `remote` 는 원격에 없으면 null.
  */
-function sameDecoration(
-  remote: { readonly uploaded: boolean; readonly value: string } | null,
-  written: unknown,
-): boolean {
+function sameDecoration(remote: RemoteDecoration | null, written: unknown): boolean {
+  if (remote?.value === true) return archivedIn(written);
+  // 보관하지 않은 페이지에 `false` 를 적은 것도 없는 것과 같다.
+  if (remote === null && plainFrontmatterValue(written) === false) return true;
   const present = !isEmptyFrontmatterValue(plainFrontmatterValue(written));
   if (remote === null) return !present;
   return remote.uploaded ? present : written === remote.value;
+}
+
+/** frontmatter 값이 «보관함» 인가. */
+function archivedIn(value: unknown): boolean {
+  return isDecorationValue(ARCHIVED_KEY, plainFrontmatterValue(value));
 }
 
 function sameText(a: unknown, b: unknown): boolean {

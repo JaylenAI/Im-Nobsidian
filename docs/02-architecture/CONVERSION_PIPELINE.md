@@ -328,8 +328,22 @@ Notion callout → Obsidian 콜아웃 구문 복원.
 // → > [!warning] Title
 //   > Content
 
-// 아이콘+색상 조합으로 Obsidian 타입 역추론
+// 아이콘 → 종류는 callout-types.ts 의 표 (enhanced-md-converter 가 바꾼다)
 // preserve marker에서 foldable 상태 복원
+// 이모지로 시작하는 인용(> ⚠️ **글**)은 인용으로 둔다 — 콜아웃으로 바꾸지 않는다
+```
+
+### 인용(ADR-073)
+
+이어진 `>` 줄 하나가 Notion 인용 블록 하나다. 첫 문단이 인용의 글, 나머지(목록 · 표 · 수식 · 코드 · 겹인용 · 첨부)가 자식이다.
+
+```markdown
+> 앞 줄 <quote>
+> 둘째 줄 앞 줄<br />둘째 줄
+> ⇄
+>
+> - 목록 - 목록
+>   </quote>
 ```
 
 ### 3. ColorAnnotator

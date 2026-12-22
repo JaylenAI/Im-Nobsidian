@@ -26,9 +26,17 @@ export function mediaLabel(kind: MediaLabelKind, caption: string): string {
   return `${MEDIA_LABELS[kind]} ${caption || kind}`;
 }
 
-/** 그 종류의 미디어 링크 `[표시 캡션](주소)` — 그룹 1 = 캡션, 2 = 주소. */
+/**
+ * 줄을 통째로 차지한 그 종류의 미디어 링크 `[표시 캡션](주소)` — 그룹 1 = 인용 표시 · 들여쓰기, 2 = 캡션, 3 = 주소.
+ *
+ * Notion 의 미디어는 블록이다. 글 속의 링크를 태그로 바꾸면 Notion 이 태그를 글자(`<audio src=…>`)로 보였다(P30) —
+ * 글 속에서는 링크 그대로 둔다. 뒤에는 이 도구가 붙이는 표시(`%%…%%` · `{color=…}`)만 온다.
+ */
 export function mediaLinkRe(kind: MediaLabelKind): RegExp {
-  return new RegExp(`\\[${MEDIA_LABELS[kind]}\\s*([^\\]]*)\\]\\(([^)]+)\\)`, "g");
+  return new RegExp(
+    `^([\\t >]*)\\[${MEDIA_LABELS[kind]}\\s*([^\\]]*)\\]\\(([^)]+)\\)(?=(?:[\\t ]*(?:%%[^\\n]*?%%|\\{[^}\\n]*\\}))*[\\t ]*$)`,
+    "gm",
+  );
 }
 
 /** 링크 글자 앞의 표시 — 옛 표시도 포함한다. */

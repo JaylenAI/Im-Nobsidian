@@ -1,4 +1,25 @@
 import matter from "gray-matter";
+import yaml from "js-yaml";
+
+/**
+ * 날짜를 적힌 글자 그대로 읽는 YAML — Obsidian 이 속성을 읽는 방식이다(ADR-069).
+ *
+ * js-yaml 의 기본은 따옴표 없는 날짜를 UTC 의 `Date` 로 바꾼다. 그러면 적힌 글자를 잃는다: 시간대 없는
+ * `2026-08-20T21:41:00` 이 UTC 21:41 이 되어 Notion 에 몇 시간 어긋나 올라가고, 없는 날짜 `2026-02-31` 은
+ * 3월 3일이 된다.
+ */
+const TEXT_DATE_SCHEMA = new yaml.Schema({
+  include: [yaml.DEFAULT_SAFE_SCHEMA],
+  implicit: [
+    new yaml.Type("tag:yaml.org,2002:timestamp", { kind: "scalar", resolve: () => false }),
+  ],
+});
+
+const READ_OPTIONS = {
+  engines: {
+    yaml: (text: string) => yaml.safeLoad(text, { schema: TEXT_DATE_SCHEMA }) as object,
+  },
+};
 
 /**
  * gray-matter 의 `matter.stringify(file, data)` 는 `file` 이 **문자열**이면 내부에서
@@ -101,7 +122,7 @@ function mapFrontmatter(out: string, map: (frontmatter: string) => string): stri
 }
 
 const QUOTED_DATE_LINE_RE =
-  /^([ \t]*[^:\n]+:[ \t]*)'(\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2})?)'([ \t]*)$/gm;
+  /^([ \t]*[^:\n]+:[ \t]*)'(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2})?)'([ \t]*)$/gm;
 
 /**
  * js-yaml 은 `2026-07-14` 평문이 YAML timestamp 로 재해석되는 것을 막으려 작은따옴표로
@@ -109,9 +130,10 @@ const QUOTED_DATE_LINE_RE =
  * `created: 2026-07-14` 가 `created: '2026-07-14'` 로 변해 가짜 diff 를 만든다(D3).
  * 의미가 동일하므로 프론트매터 영역에 한해 원 표기로 되돌린다.
  *
- * 초가 없는 날짜시각(`2026-07-14T09:30` — Obsidian 날짜시각 속성의 모양, F-08)도 같다. js-yaml 3 은 `:` 가
- * 든 글을 모두 따옴표로 감싸지만, 이 모양은 YAML timestamp 가 아니라(초가 있어야 한다) 따옴표가 없어도
- * 글로 읽힌다. 초가 있는 시각은 따옴표가 없으면 UTC 의 날짜로 읽히므로 그대로 둔다.
+ * 초가 없는 날짜시각(`2026-07-14T09:30` — Obsidian 날짜시각 속성의 모양, F-08 · 공백으로 이은 것)도 같다.
+ * js-yaml 3 은 `:` 가 든 글을 모두 따옴표로 감싸지만, 이 모양은 YAML timestamp 가 아니라(초가 있어야 한다)
+ * 따옴표가 없어도 글로 읽힌다. 초가 있는 시각은 따옴표가 없으면 다른 도구와 이 도구의 옛 버전이 UTC 의 날짜로
+ * 읽으므로 그대로 둔다.
  */
 function unquoteFrontmatterDates(out: string): string {
   return mapFrontmatter(out, (fm) => fm.replace(QUOTED_DATE_LINE_RE, "$1$2$3"));
@@ -140,13 +162,10 @@ export function joinFrontmatter(lines: readonly string[], content: string): stri
 }
 
 /**
- * YAML 이 날짜로 읽은 값(`Date`)을 적힌 모양의 문자열로 되돌린다.
+ * 날짜 객체(`Date`)를 문자열로 — 자정이면 날짜만, 아니면 ISO. 배열 · 객체(`{start, end}`) 안쪽도 같다.
  *
- * gray-matter(js-yaml)는 따옴표 없는 `2026-07-14` 를 UTC 자정의 `Date` 로 읽는다. 그리고
- * 위 {@link unquoteFrontmatterDates} 때문에 pull 이 쓴 날짜는 모두 따옴표가 없다. 속성
- * 변환이 받는 값이 `Date` 면 날짜로 알아보지 못해 **조용히 빠지고**(`String(date)` 는
- * `Tue Jul 14 …`), 같은 날짜라도 한쪽만 따옴표가 있으면 «바뀐 값» 으로 보인다. 자정이면
- * 날짜만, 아니면 ISO 문자열로 돌려준다. 배열 · 객체(`{start, end}`) 안쪽도 같게 바꾼다.
+ * {@link splitFrontmatter} 는 날짜를 적힌 글자로 읽어 `Date` 를 내지 않는다. 다른 곳에서 온 속성 값에 `Date` 가
+ * 섞여도 속성 변환이 `String(date)`(`Tue Jul 14 …`)로 적지 않게 남겨 둔 안전망이다.
  */
 export function plainFrontmatterValue(value: unknown): unknown {
   if (value instanceof Date) {
@@ -216,8 +235,10 @@ export interface FrontmatterSplit {
   hasFrontmatter: boolean;
 }
 
-/** 여는 줄 · 닫는 줄 — `---` 뿐인 줄(CRLF 허용). Obsidian 과 같다. */
-const DELIMITER_LINE_RE = /^---\r?$/;
+/** 여는 줄 — `---` 뿐인 줄(CRLF 허용). Obsidian 과 같다. */
+const OPENING_LINE_RE = /^---\r?$/;
+/** 닫는 줄 — 뒤에 공백 · 탭이 남아도 닫는다(Obsidian 1.16 부터 같다). */
+const CLOSING_LINE_RE = /^---[ \t]*\r?$/;
 
 /**
  * 노트를 frontmatter 와 본문으로 가른다. 노트의 frontmatter 는 모두 여기서 읽는다 — gray-matter 를
@@ -250,7 +271,7 @@ export function splitFrontmatter(text: string): FrontmatterSplit {
   const close = closingLineIndex(lines);
   if (close === -1) return none;
 
-  const data: unknown = matter(input, {}).data;
+  const data: unknown = matter(input, READ_OPTIONS).data;
   if (!isYamlMapping(data)) return none;
   return { data, content: lines.slice(close + 1).join("\n"), hasFrontmatter: true };
 }
@@ -272,13 +293,21 @@ export function replaceFrontmatterLines(note: string, lines: readonly string[]):
   return bom + [noteLines[0]!, ...yaml, ...noteLines.slice(close)].join("\n");
 }
 
+/**
+ * 맨 앞이 `---` 이고 닫는 `---` 이 있나 — YAML 로 읽히지 않아도 Obsidian 은 그 사이를 속성으로 본다. 구분선으로
+ * 시작하는 Notion 페이지의 글이 그렇다.
+ */
+export function opensAsFrontmatter(text: string): boolean {
+  return closingLineIndex(text.split("\n")) !== -1;
+}
+
 /** frontmatter 를 닫는 줄의 차례 — `lines` 는 BOM 을 뗀 노트의 줄이다. frontmatter 로 시작하지 않으면 -1. */
 function closingLineIndex(lines: readonly string[]): number {
-  if (!DELIMITER_LINE_RE.test(lines[0]!)) return -1;
+  if (!OPENING_LINE_RE.test(lines[0]!)) return -1;
   // gray-matter 는 `---` 로 «시작하는» 첫 줄에서 닫는다. 그 줄이 `---` 뿐이 아니면(`----` · `---x`)
   // Obsidian 은 더 내려가 닫지만, 그 사이는 키-값 YAML 일 수 없다(맨 앞 `---` 는 문서 구분이다).
   const close = lines.findIndex((line, i) => i > 0 && line.startsWith("---"));
-  return close !== -1 && DELIMITER_LINE_RE.test(lines[close]!) ? close : -1;
+  return close !== -1 && CLOSING_LINE_RE.test(lines[close]!) ? close : -1;
 }
 
 /** YAML 이 키-값으로 읽혔는가. 글 · 목록 · 날짜(`Date`) · null 은 아니다. */

@@ -7,14 +7,19 @@ import {
   spacedMarker,
 } from "../../constants/markers.js";
 import {
+  indentWidth,
   inlineCodeRanges,
+  LIST_MARKER_SOURCE,
   mapOutsideCode,
   mapOutsideCodeFences,
   mapOutsideInlineCode,
 } from "../../utils/md-regions.js";
 import { encodeMarkerTarget } from "../marker-url.js";
 import { mediaLabel } from "../media-labels.js";
-import { pushContainerKind } from "../container-head.js";
+import { CALLOUT_HEAD_LINE_RE, pushContainerKind } from "../container-head.js";
+import { splitContainerPrefix } from "../container-indent.js";
+import { splitLinkedEmbeds } from "../inline-forms.js";
+import { getLogger } from "../../utils/logger.js";
 import { LookbehindRegExp } from "../../utils/lookbehind.js";
 
 /**
@@ -33,7 +38,7 @@ const QUOTE_PREFIX_RE = /^[ \t]*(?:>[ \t]*)+/;
 /** 줄머리 들여쓰기. */
 const LEADING_SPACE_RE = /^[ \t]*/;
 /** 콜아웃 · 토글 머리 줄의 세 토막 — 인용 접두 · `[!종류]`(접기 표시 포함) · 제목. */
-const HEAD_LINE_PARTS_RE = /^([ \t]*(?:>[ \t]*)+)(\[![^\]\s]+\][-+]?)(.*)$/;
+const HEAD_LINE_PARTS_RE = /^([ \t]*(?:>[ \t]*)+)(\[![^\][\s]+\][-+]?)(.*)$/;
 /** 제목 속 임베드 — 앞 가로 공백까지. */
 const TITLE_EMBED_RE = /[ \t]*!\[\[([^[\]]+)\]\]/g;
 const MARKDOWN_IMAGE_REGEX = /!\[([^\]]*)\]\(([^)]+)\)/g;
@@ -59,7 +64,9 @@ export class EmbedResolver implements Processor {
     const images: ImageReference[] = input.metadata.images ? [...input.metadata.images] : [];
     const isPush = input.context.direction === "push";
 
-    const source = isPush ? lowerHeadEmbeds(dropStrayMediaMarkers(input.content)) : input.content;
+    const source = isPush
+      ? lowerHeadEmbeds(unwrapLinkedEmbeds(dropStrayMediaMarkers(input.content)))
+      : input.content;
     // 코드 펜스 · 인라인 코드 안은 건너뛴다(S-18) — 임베드 문법을 보여 주는 글이고, Obsidian 도
     // 임베드로 그리지 않는다. 예전에는 여기서도 자리표시자로 바꿨다. 펜스 안이면 Notion 의 코드에
     // `> 📎 …` 가 보였고, 인라인 코드는 둘로 쪼개져 그 사이에 자리표시자 줄이 들어갔다 — 다시
@@ -97,6 +104,13 @@ export class EmbedResolver implements Processor {
         // 자리표시자를 자기 줄로 떼어 낼지는 줄 전체를 보고 정한다 — 조각이 아니라 원문 기준이다.
         // 인라인 코드 뒤의 임베드는 조각의 맨 앞이지만 줄의 맨 앞이 아니다.
         const span = { offset: base + offset, length: match.length, whole: source, lead, trail };
+        // 표 칸에는 블록이 들어가지 못한다 — 떼어 내면 표가 그 행에서 갈린다. 글자 그대로 보낸다.
+        if (isPush && isLocalMedia(target) && inTableRow(source, span.offset)) {
+          getLogger().warn(
+            `[Im-Nobsidian] Notion 표의 칸에는 첨부를 넣을 수 없어 글자로 올림: ${stripAlias(target)}`,
+          );
+          return match;
+        }
         if (isImageFile(target)) {
           images.push({ url: target, localPath: stripAlias(target), isExternal: false });
           if (isPush && isLocalMedia(target)) {
@@ -148,6 +162,24 @@ export class EmbedResolver implements Processor {
       },
     );
   }
+}
+
+/** 링크로 감싼 첨부를 첨부와 링크로 — 표의 줄과 코드 속은 그대로 둔다. */
+function unwrapLinkedEmbeds(content: string): string {
+  if (!content.includes("[![[")) return content;
+  return mapOutsideCodeFences(content, (block, base) =>
+    mapOutsideInlineCode(block, (segment, inner) =>
+      splitLinkedEmbeds(segment, (offset) => inTableRow(content, base + inner + offset)),
+    ),
+  );
+}
+
+/** 그 자리의 줄이 파이프로 시작하고 끝나는 표 행인가. */
+function inTableRow(content: string, at: number): boolean {
+  const start = content.lastIndexOf("\n", at - 1) + 1;
+  const end = content.indexOf("\n", at);
+  const body = splitContainerPrefix(content.slice(start, end === -1 ? undefined : end)).body.trim();
+  return body.length > 1 && body.startsWith("|") && body.endsWith("|");
 }
 
 /**
@@ -286,8 +318,14 @@ function isolate(text: string, span: EmbedSpan): string {
 
   // 임베드가 놓인 인용 줄의 접두 — 줄머리 임베드면 lead 가 삼켰고, 글 뒤의 임베드면 줄 앞부분에 있다.
   const prefix = QUOTE_PREFIX_RE.exec(atLineHead ? span.lead : beforeOnLine)?.[0] ?? "";
+  const next = nl === -1 ? null : lineAt(whole, nl + 1);
   const home = calloutHome(whole, lineStart);
   if (home) {
+    const inner = lineAt(whole, lineStart).slice(prefixTo(prefix, home.depth).length);
+    const nextInner = next?.slice(prefixTo(prefix, home.depth).length) ?? null;
+    if (quoteDepthOf(prefix) === home.depth) {
+      home.indent = childIndentOf(inner, nextInner) ?? home.indent;
+    }
     const prevStart = lineStart === 0 ? -1 : whole.lastIndexOf("\n", lineStart - 2) + 1;
     return isolateInCallout(text, {
       prefix,
@@ -296,8 +334,17 @@ function isolate(text: string, span: EmbedSpan): string {
       textAfter: afterOnLine.trim() !== "",
       // 바로 윗줄이 컨테이너의 머리 줄이면 자리표시자가 첫 자식이다 — 끊을 글이 없다.
       prev: prevStart < 0 || prevStart === home.head ? null : lineAt(whole, prevStart),
-      next: nl === -1 ? null : lineAt(whole, nl + 1),
+      next,
     });
+  }
+
+  const item = prefix === "" ? itemIndentAt(whole, lineStart, next) : null;
+  if (item !== null) {
+    const alone = beforeOnLine.trim() === "";
+    // 글이 없는 항목(`- ![[a.png]]`)은 표식 뒤 공백을 남긴다 — `-` 만 남으면 목록이 아니라 글자다.
+    const kept = ITEM_HEAD_ONLY_RE.test(beforeOnLine + span.lead) ? span.lead : "";
+    const rest = afterOnLine.trim() === "" ? "" : `\n\n${item}`;
+    return `${alone ? span.lead : `${kept}\n${item}`}${text}${rest}`;
   }
 
   const tail = afterOnLine.trim() === "" ? "" : "\n\n";
@@ -306,6 +353,49 @@ function isolate(text: string, span: EmbedSpan): string {
 
   const head = beforeOnLine.trim() === "" ? span.lead : "\n\n";
   return `${head}${text}${tail}`;
+}
+
+/** 목록 항목의 머리 — 그룹 1 = 들여쓰기, 2 = 표식과 할 일 칸. */
+const ITEM_HEAD_RE = new RegExp(`^([ \\t]*)(${LIST_MARKER_SOURCE}[ \\t]+(?:\\[.\\][ \\t]+)?)`);
+const ITEM_HEAD_ONLY_RE = new RegExp(`${ITEM_HEAD_RE.source}$`);
+/** 항목의 자식을 들여쓰는 폭 — 표식이 더 넓으면 그 폭이다. */
+const CHILD_INDENT = 4;
+
+/**
+ * 항목 줄이 품을 자식의 들여쓰기 — 바로 아랫줄이 이미 그 항목의 자식이면 그 깊이를 따른다(더 깊으면 자리표시자의
+ * 자식이 되어 함께 지워진다, S-33). 항목 줄이 아니면 null.
+ */
+function childIndentOf(line: string, next: string | null): string | null {
+  const head = ITEM_HEAD_RE.exec(line);
+  if (!head) return null;
+  const [, indent = "", marker = ""] = head;
+  const bullet = /^\S+[ \t]+/.exec(marker)![0];
+  const below = next === null || next.trim() === "" ? "" : LEADING_SPACE_RE.exec(next)![0];
+  return indentWidth(below) >= indentWidth(indent) + bullet.length
+    ? below
+    : indent + " ".repeat(Math.max(CHILD_INDENT, bullet.length));
+}
+
+/**
+ * 목록 항목 속 임베드의 들여쓰기 — 항목 줄이면 자식의 깊이, 항목에 딸린 줄이면 그 줄의 깊이(ADR-077). 목록 밖이면
+ * null. Notion 의 목록 항목은 이미지 · 첨부를 자식으로 품는다. 맨 바깥 줄로 떼면 목록이 끊기고 번호가 1 부터 다시 선다.
+ */
+function itemIndentAt(whole: string, lineStart: number, next: string | null): string | null {
+  const line = lineAt(whole, lineStart);
+  const own = childIndentOf(line, next);
+  if (own !== null) return own;
+  const indent = LEADING_SPACE_RE.exec(line)![0];
+  let width = indentWidth(indent);
+  for (let start = lineStart; width > 0 && start > 0;) {
+    start = whole.lastIndexOf("\n", start - 2) + 1;
+    const above = lineAt(whole, start);
+    if (above.trim() === "") continue;
+    const aboveWidth = indentWidth(LEADING_SPACE_RE.exec(above)![0]);
+    if (aboveWidth >= width) continue;
+    if (ITEM_HEAD_RE.test(above)) return indent;
+    width = aboveWidth;
+  }
+  return null;
 }
 
 /** 임베드를 품은 가장 안쪽 콜아웃 · 토글. */
@@ -405,12 +495,13 @@ function calloutHome(whole: string, lineStart: number): CalloutHome | null {
   let home: CalloutHome | null = null;
   for (let depth = 1; ; depth++) {
     const kind = pushContainerKind(lines[0]!);
-    if (kind === null) return home;
+    // 접기 표시 없는 `[!toggle]` · `[!tab]` — 변환기가 컨테이너로 보지 않는다.
+    if (kind === null && CALLOUT_HEAD_LINE_RE.test(lines[0]!)) return home;
     const quote = `${LEADING_SPACE_RE.exec(lines[0]!)![0]}>`;
     const body = lines.slice(1).map((line) => stripQuote(line, quote));
     if (body.includes(null)) return home;
     const indent = LEADING_SPACE_RE.exec(body.at(-1) ?? "")![0];
-    home = { depth, toggle: kind === "toggle", head: starts[first]!, indent };
+    home = { depth, toggle: kind === "toggle", head: kind ? starts[first]! : -1, indent };
 
     // 안쪽 블록 — 이 줄에서 위로 인용 줄이 이어지는 데까지. 이 줄이 인용 밖이면 이 컨테이너의 직속 줄이다.
     let top = body.length - 1;
@@ -421,10 +512,9 @@ function calloutHome(whole: string, lineStart: number): CalloutHome | null {
   }
 }
 
-/** 컨테이너 본문 줄에서 인용 한 겹을 뗀다 — `> ` 꼴이 아니면(본문이 끊긴 줄) null. */
+/** 컨테이너 본문 줄에서 인용 한 겹을 뗀다 — 들여쓰기가 다른 줄이면 null. */
 function stripQuote(line: string, quote: string): string | null {
-  if (line === quote) return "";
-  return line.startsWith(`${quote} `) ? line.slice(quote.length + 1) : null;
+  return line.startsWith(quote) ? line.slice(quote.length).replace(/^ /, "") : null;
 }
 
 /** `start` 에서 시작하는 줄 — 줄바꿈은 빼고. */
@@ -461,7 +551,8 @@ function isAttachmentFile(target: string): boolean {
 }
 
 function isVideoUrl(url: string): boolean {
-  return VIDEO_HOSTS.some((host) => url.includes(host));
+  // `https://img.youtube.com/vi/…/0.jpg` 는 동영상이 아니라 미리보기 그림이다.
+  return !isImageFile(url.replace(/[?#].*$/, "")) && VIDEO_HOSTS.some((host) => url.includes(host));
 }
 
 function isExternalUrl(url: string): boolean {

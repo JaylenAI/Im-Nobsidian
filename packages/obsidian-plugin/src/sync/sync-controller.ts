@@ -428,6 +428,7 @@ export class SyncController {
           placementChangeText(result),
           databaseMoveText(result.databaseMoves),
           readOnlyText(result),
+          overLimitText(result),
           unsentDeletionText(result),
         ),
         details: databaseMoveDetails(result.databaseMoves),
@@ -1014,6 +1015,21 @@ function readOnlyText(result: PushResult): string | null {
   );
 }
 
+/** 개수 한도(「한 개만」)를 넘어 올리지 않은 속성 — 볼트와 Notion 이 다른 채 남으므로 알린다. */
+function overLimitText(result: PushResult): string | null {
+  const skips = result.overLimitSkipped ?? [];
+  if (skips.length === 0) return null;
+  const names = [
+    ...new Set(
+      skips.flatMap((skip) => skip.properties.map(({ name, limit }) => `${name}(${limit}개까지)`)),
+    ),
+  ];
+  return (
+    `Notion 이 받는 개수를 넘은 속성은 올리지 않았습니다 — 노트에서 줄이면 올립니다: ` +
+    `${names.slice(0, 3).join(", ")}${names.length > 3 ? " …" : ""} (노트 ${skips.length}개)`
+  );
+}
+
 /** 볼트에서 바꾼 DB 속성 이름을 Notion 의 열 이름으로 바꾼 것(ADR-045) — 행 값은 그대로라 수정 수에 들지 않는다. */
 function renamedPropertyText(result: PushResult): string | null {
   const renames = result.renamedProperties ?? [];
@@ -1198,6 +1214,7 @@ function syncReport(result: SyncResult): OperationReport {
         ),
       ),
       readOnlyText(result.push),
+      overLimitText(result.push),
       unsentDeletionText(result.push),
     ),
     details: [...pullDetails(result.pull), ...databaseMoveDetails(result.push.databaseMoves)],

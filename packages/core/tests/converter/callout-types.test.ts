@@ -13,7 +13,6 @@ import {
   calloutTypeOf,
 } from "../../src/converter/callout-types.js";
 import { CalloutTransformer } from "../../src/converter/pre-processors/callout.js";
-import { CalloutRestorer } from "../../src/converter/post-processors/callout-restorer.js";
 import {
   notionEnhancedToObsidian,
   obsidianToNotionEnhanced,
@@ -65,7 +64,6 @@ describe("콜아웃 종류 표", () => {
 
 describe("모든 경로가 같은 표를 읽는다", () => {
   const PUSH_BLOCK = { direction: "push", path: "block-api", filePath: "a.md" } as const;
-  const PULL = { direction: "pull", path: "markdown-api", filePath: "a.md" } as const;
 
   it.each([
     ["abstract", "\u{1F4CC}"],
@@ -79,13 +77,6 @@ describe("모든 경로가 같은 표를 읽는다", () => {
     }).content;
     // 둘째 줄은 종류 · 접힘을 싣는 마커다.
     expect(content.split("\n")[0]).toBe(`> ${icon} **제목**`);
-  });
-
-  it("블록 경로 pull — 📌 는 abstract, 📋 는 example", () => {
-    const restore = (content: string) =>
-      new CalloutRestorer().process({ content, metadata: {}, context: PULL }).content;
-    expect(restore("> \u{1F4CC} **요약**")).toBe("> [!abstract] 요약");
-    expect(restore("> \u{1F4CB} **예시**")).toBe("> [!example] 예시");
   });
 
   it.each([

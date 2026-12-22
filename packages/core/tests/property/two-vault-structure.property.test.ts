@@ -128,14 +128,6 @@ async function runScenario(commands: readonly Command[], dirs: string[]): Promis
     for (let round = 0; round < 3; round++) {
       for (const v of [a, b]) {
         const result = await v.orchestrator.sync();
-        if (process.env.DBG)
-          console.log(
-            "DBG",
-            v === a ? "A" : "B",
-            JSON.stringify({ pull: result.pull, push: result.push }).slice(0, 900),
-            notes(v.vault),
-            page().title,
-          );
         expect(result.conflicts).toEqual([]);
         tick();
       }

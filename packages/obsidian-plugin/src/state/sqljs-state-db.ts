@@ -19,6 +19,7 @@ import {
   SAVED_STATE_TABLES_QUERY,
   STATE_DB_MIGRATIONS,
   SavedStateDbError,
+  NoteLinkIndex,
   WIKILINK_LOOKUPS,
   wikilinkLookupsIn,
   generateId,
@@ -82,6 +83,11 @@ export class SqlJsStateDB implements IStateDB {
   private dirty = false;
   private flushTimer: number | null = null;
   private readonly flushFn: ((data: Uint8Array) => Promise<void>) | null;
+  private readonly noteLinks = new NoteLinkIndex(() =>
+    this.queryAll<RawWikilinkRow>("SELECT * FROM wikilink_map").map((row) =>
+      this.mapWikilinkRow(row),
+    ),
+  );
   /** 파일 쓰기를 한 줄로 세운다 — 늦게 끝난 옛 사본이 새 사본을 덮지 않게 한다. */
   private writes: Promise<void> = Promise.resolve();
 
@@ -427,7 +433,13 @@ export class SqlJsStateDB implements IStateDB {
 
   // --- wikilink_map ---
 
+  notesNamed(key: string): readonly WikilinkEntry[] {
+    return this.noteLinks.named(key);
+  }
+
   resolveWikilink(text: string): WikilinkEntry | null {
+    const byFile = this.noteLinks.find(text);
+    if (byFile) return byFile;
     for (const lookup of WIKILINK_LOOKUPS) {
       const row = this.queryOne<RawWikilinkRow>(lookup.sql, lookup.params(text));
       if (row) return this.mapWikilinkRow(row);
@@ -458,10 +470,12 @@ export class SqlJsStateDB implements IStateDB {
       VALUES (?, ?, ?, ?, datetime('now'))`,
       [entry.obsidianPath, entry.notionPageId, entry.title, JSON.stringify(entry.aliases)],
     );
+    this.noteLinks.put(entry);
   }
 
   deleteWikilink(obsidianPath: string): void {
     this.run("DELETE FROM wikilink_map WHERE obsidian_path = ?", [obsidianPath]);
+    this.noteLinks.drop(obsidianPath);
   }
 
   // --- sync_metadata ---
@@ -604,6 +618,7 @@ export class SqlJsStateDB implements IStateDB {
       return result;
     } catch (e) {
       this.db.run("ROLLBACK");
+      this.noteLinks.reset();
       throw e;
     }
   }

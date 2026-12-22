@@ -16,6 +16,7 @@
  * 보내기(v1 → v2)는 우리 변환기가 만든 v1 글만 받는다(Notion export 모양과 같은 부분집합). v2 는 v1 의 `{color=…}`
  * 를 글자로 저장하고 문장 안 그림을 400 으로 거절하므로, 색은 태그로 · 문장 안 그림은 다음 블록으로 옮긴다.
  */
+import { codeLineSpan, hoistInlineImages, IMAGE_ALT_SOURCE } from "./inline-forms.js";
 import { createHash } from "node:crypto";
 import { compactNotionId } from "../utils/id.js";
 import { NOTION_PAGE_URL_PREFIX } from "./blocks-to-nfm.js";
@@ -163,7 +164,7 @@ function parseInline(source: string): Run[] {
             end < 0 ? source.slice(i + open[0].length) : source.slice(i + open[0].length, end);
           runs.push({
             kind: "text",
-            text: body.replace(/<br\s*\/?>/g, "\n"),
+            text: body,
             marks: { ...marks, code: true },
           });
           stack.pop();
@@ -349,11 +350,13 @@ function escapeText(text: string): string {
  */
 function v1FromV2Text(text: string): string {
   let out = "";
+  const emphasis = literalEmphasis(text);
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (c === "\\" && i + 1 < text.length && ASCII_PUNCT.test(text[i + 1]!)) {
       const next = text[++i]!;
-      out += V1_ESCAPED.has(next) ? `\\${next}` : next;
+      // `\\!` 는 링크 앞의 느낌표다 — 떼면 링크가 그림이 된다.
+      out += V1_ESCAPED.has(next) || next === "!" || emphasis.has(i) ? `\\${next}` : next;
     } else if (c === ">") out += "\\>";
     else if (c === "\n") out += "<br>";
     else out += c;
@@ -361,11 +364,30 @@ function v1FromV2Text(text: string): string {
   return out;
 }
 
+/**
+ * 풀면 기울임이 되는 글 `_` 의 자리 — `\_글\_` 은 두고 `snake\_case` 는 푼다. Obsidian 은 낱말 경계의 `_` 짝을 기울임으로
+ * 읽으므로, 떼면 Notion 의 글자가 볼트에서 서식이 되고 다시 올린 Notion 도 바뀐다(2026-12-22 실측).
+ */
+function literalEmphasis(text: string): ReadonlySet<number> {
+  const opens: number[] = [];
+  const paired = new Set<number>();
+  for (const { index } of text.matchAll(/\\_/g)) {
+    const at = index + 1;
+    const before = text[index - 1] ?? " ";
+    const after = text[at + 1] ?? " ";
+    if (/[\p{L}\p{N}]/u.test(before) && /[\p{L}\p{N}]/u.test(after)) continue;
+    if (opens.length > 0 && !/\s/.test(before)) opens.concat(at).forEach((i) => paired.add(i));
+    if (!/\s/.test(after)) opens.push(at);
+  }
+  return paired;
+}
+
 /** v1 이 escape 하는 글자 — v2 가 그 밖의 글자(`_` · `&` · `-` …)를 escape 했으면 v1 에서는 뗀다(실측). */
 const V1_ESCAPED = new Set("\\*~`$[]<>{}|^:");
 
+/** 인라인 코드 — 줄이 나뉜 코드는 줄마다 코드로 두고, 백틱이 든 코드는 더 긴 백틱으로 감싼다(CommonMark). */
 function codeSpan(text: string): string {
-  return `\`${text.replace(/\n/g, "<br>")}\``;
+  return text.split("\n").map(codeLineSpan).join("<br>");
 }
 
 const EMPHASIS = [
@@ -450,6 +472,9 @@ function inlineV1(v2: string): string {
 
 // ─── v2 블록 ───
 
+/** 그림뿐인 줄 — v1 · v2 가 같다. */
+const IMAGE_LINE_RE = new RegExp(String.raw`^!\[${IMAGE_ALT_SOURCE}\]\([^\s)]+\)[ \t]*$`);
+
 type V2Block =
   | {
       readonly k: "para";
@@ -506,6 +531,13 @@ const HEADING_RE = /^(#{1,6}) +(.*)$/;
 const OPEN_TAG_RE = /^<([a-z][\w-]*)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>$/;
 const SELF_CLOSING_RE = /^<([a-z][\w-]*)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>$/;
 
+/**
+ * 여닫는 태그가 한 줄인 글 블록 — Notion 은 빈 항목을 `<li></li>` · `<todo checked="false" color="red"></todo>` 로
+ * 내보낸다(2026-12-22 실측). 사용자가 적은 태그 글자는 `\<` 로 온다. 그룹 1 = 태그, 2 = 속성, 3 = 글.
+ */
+const ONE_LINE_BLOCK_RE =
+  /^<(li|todo|p|quote|toggle|callout|ul|ol|h[1-6])((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>(.*)<\/\1>$/;
+
 /** v2 글 → 블록들. `lines` 는 이 깊이에서 들여쓰기를 뗀 줄이다. */
 function parseV2Blocks(lines: readonly string[]): V2Block[] {
   const blocks: V2Block[] = [];
@@ -559,6 +591,13 @@ function parseV2Blocks(lines: readonly string[]): V2Block[] {
         continue;
       }
     }
+    const oneLine = ONE_LINE_BLOCK_RE.exec(line.trim());
+    if (oneLine) {
+      const inner = oneLine[3]!.trim();
+      blocks.push(containerBlock(oneLine[1]!, oneLine[2] ?? "", inner === "" ? [] : [inner]));
+      i++;
+      continue;
+    }
     // 한 줄 안의 미디어 · 하위 페이지(`<page url>제목</page>` 같은 모양).
     const inlineTag =
       /^<(page|database|audio|video|pdf|file|image|embed|bookmark)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>([\s\S]*)<\/\1>$/.exec(
@@ -573,7 +612,7 @@ function parseV2Blocks(lines: readonly string[]): V2Block[] {
       continue;
     }
     // 그림 한 줄 — 글 블록이 아니다(캡션은 v1 도 같은 모양).
-    if (/^!\[(?:\\.|[^\\\]])*\]\([^\s)]+\)$/.test(line.trim())) {
+    if (IMAGE_LINE_RE.test(line.trim())) {
       blocks.push({ k: "line", v1: line.trim() });
       i++;
       continue;
@@ -607,7 +646,7 @@ function parseV2Blocks(lines: readonly string[]): V2Block[] {
     if (/^>( |$)/.test(line)) {
       const parts: string[] = [];
       while (i < n && /^>( |$)/.test(lines[i]!)) parts.push(lines[i++]!.replace(/^> ?/, ""));
-      blocks.push({ k: "quote", text: parts.join("<br />"), children: [] });
+      blocks.push({ k: "quote", text: parts.join("\n"), children: [] });
       continue;
     }
     // 목록 — 자식은 표지 너비만큼 들여 쓴 줄.
@@ -644,7 +683,7 @@ function parseV2Blocks(lines: readonly string[]): V2Block[] {
     i++;
     while (i < n && lines[i]!.trim() !== "" && !startsBlock(lines[i]!, lines[i + 1]))
       parts.push(lines[i++]!);
-    blocks.push({ k: "para", text: parts.join("<br />"), children: [] });
+    blocks.push({ k: "para", text: parts.join("\n"), children: [] });
   }
   return blocks;
 }
@@ -663,6 +702,7 @@ function startsBlock(line: string, next: string | undefined): boolean {
     HEADING_RE.test(line) ||
     /^>( |$)/.test(line) ||
     OPEN_TAG_RE.test(line.trim()) ||
+    ONE_LINE_BLOCK_RE.test(line.trim()) ||
     SELF_CLOSING_RE.test(line.trim()) ||
     (line.startsWith("|") && next !== undefined && /^\|?\s*:?-{3,}/.test(next))
   );
@@ -671,7 +711,7 @@ function startsBlock(line: string, next: string | undefined): boolean {
 /** `tag` 의 짝 닫는 줄 — 같은 태그가 안에 또 열리면 센다. 없으면 -1. */
 function closingLine(lines: readonly string[], start: number, tag: string): number {
   let depth = 0;
-  const openRe = new RegExp(`^<${tag}(\\s[^>]*)?>$`);
+  const openRe = new RegExp(`^<${tag}(\\s[^>]*[^/>])?>$`);
   const closeRe = new RegExp(`^</${tag}>$`);
   let inFence: string | null = null;
   for (let i = start; i < lines.length; i++) {
@@ -775,41 +815,38 @@ function containerBlock(tag: string, attrSource: string, inner: readonly string[
         text: inner
           .map((l) => l.trim())
           .filter(Boolean)
-          .join("<br />"),
+          .join("\n"),
         toggle: false,
         ...(color ? { color } : {}),
         children: [],
       };
     case "ul":
     case "ol": {
-      // 색이 든 목록 — `<li color>` 마다 항목 하나.
+      // 색이 들거나 빈 항목이 있는 목록 — `<li>` 마다 항목 하나.
       const items: V2Block[] = [];
       let number = Number(attrs.get("start") ?? "1") || 1;
+      const push = (item: string, itemAttrs: string, lines: readonly string[]) =>
+        items.push(itemBlock(item, itemAttrs, lines, tag === "ol" ? `${number++}.` : "-"));
       for (let i = 0; i < inner.length; i++) {
-        const open = /^<(li|todo)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>$/.exec(inner[i]!.trim());
+        const line = inner[i]!.trim();
+        const oneLine = ONE_LINE_ITEM_RE.exec(line);
+        if (oneLine) {
+          push(oneLine[1]!, oneLine[2] ?? "", [oneLine[3]!]);
+          continue;
+        }
+        const open = OPEN_ITEM_RE.exec(line);
         if (!open) continue;
         const end = closingLine(inner, i, open[1]!);
         if (end < 0) break;
-        const liAttrs = attrsOf(open[2] ?? "");
-        const [text, children] = splitFirst(inner.slice(i + 1, end));
-        const marker =
-          open[1] === "todo"
-            ? `- [${liAttrs.get("checked") === "true" ? "x" : " "}]`
-            : tag === "ol"
-              ? `${number++}.`
-              : "-";
-        const liColor = liAttrs.get("color");
-        items.push({
-          k: "item",
-          marker,
-          text,
-          ...(liColor ? { color: liColor } : {}),
-          children: parseV2Blocks(children),
-        });
+        push(open[1]!, open[2] ?? "", inner.slice(i + 1, end));
         i = end;
       }
       return { k: "container", tag: "#list", attrs: "", children: items };
     }
+    // 색이 든 할 일은 `<ul>` 없이 온다(2026-12-22 실측).
+    case "li":
+    case "todo":
+      return itemBlock(tag, attrSource, inner, "-");
     case "equation":
       return { k: "equation", body: inner.filter((l) => l.trim() !== "$$") };
     case "table":
@@ -855,6 +892,29 @@ function containerBlock(tag: string, attrSource: string, inner: readonly string[
   }
 }
 
+/** 목록 항목을 여는 줄 · 한 줄짜리 항목 — 그룹 1 = 태그, 2 = 속성, 3 = 글. */
+const OPEN_ITEM_RE = /^<(li|todo)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>$/;
+const ONE_LINE_ITEM_RE = /^<(li|todo)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*>(.*)<\/\1>$/;
+
+/** `<li>` · `<todo>` 하나 — 첫 줄이 글, 나머지가 자식. `marker` 는 할 일이 아닐 때의 목록 표시. */
+function itemBlock(
+  tag: string,
+  attrSource: string,
+  inner: readonly string[],
+  marker: string,
+): V2Block {
+  const attrs = attrsOf(attrSource);
+  const color = attrs.get("color");
+  const [text, children] = splitFirst(inner);
+  return {
+    k: "item",
+    marker: tag === "todo" ? `- [${attrs.get("checked") === "true" ? "x" : " "}]` : marker,
+    text,
+    ...(color ? { color } : {}),
+    children: parseV2Blocks(children),
+  };
+}
+
 /** 첫 글 줄(블록의 글)과 그 뒤(자식). 첫 줄 뒤의 빈 줄은 자식에 들지 않는다. */
 function splitFirst(lines: readonly string[]): [string, string[]] {
   const first = lines.findIndex((l) => l.trim() !== "");
@@ -889,7 +949,7 @@ function tableBlock(attrSource: string, inner: readonly string[]): V2Block {
         const parts: string[] = body === "" ? [] : [body];
         while (++i < inner.length && inner[i]!.trim() !== `</${cell[1]}>`)
           parts.push(inner[i]!.trim());
-        body = parts.join("<br />");
+        body = parts.join("\n");
       }
       const cellColor = attrsOf(cell[2] ?? "").get("color");
       cells.push(`${cellColor ? `\uE000${cellColor}\uE000` : ""}${body}`);
@@ -912,7 +972,7 @@ function selfClosingV1(tag: string, attrs: Map<string, string>, caption: string)
   const cap = caption === "" ? "" : inlineV1(caption);
   switch (tag) {
     case "p":
-      return "<empty-block/>";
+      return EMPTY_PARAGRAPH_V1;
     case "table-of-contents":
       return `<table_of_contents${attrString([["color", attrs.get("color")]])}/>`;
     case "audio":
@@ -942,6 +1002,9 @@ function selfClosingV1(tag: string, attrs: Map<string, string>, caption: string)
   }
 }
 
+/** v1 의 빈 문단. */
+const EMPTY_PARAGRAPH_V1 = "<empty-block/>";
+
 /** v2 블록 → v1 줄. */
 function blocksToV1(blocks: readonly V2Block[], depth: number, ctx: ReadContext): string[] {
   const out: string[] = [];
@@ -950,7 +1013,7 @@ function blocksToV1(blocks: readonly V2Block[], depth: number, ctx: ReadContext)
     switch (b.k) {
       case "para":
         out.push(
-          `${ind}${inlineV1(b.text)}${colorAttr(b.color)}`,
+          `${ind}${escapeLeadingMarker(inlineV1(b.text)) || EMPTY_PARAGRAPH_V1}${colorAttr(b.color)}`,
           ...blocksToV1(b.children, depth + 1, ctx),
         );
         break;
@@ -969,14 +1032,14 @@ function blocksToV1(blocks: readonly V2Block[], depth: number, ctx: ReadContext)
         const todo = b.marker === "-" ? /^\[( |x)\] ?(.*)$/.exec(b.text) : null;
         const marker = todo ? `- [${todo[1]}]` : b.marker;
         out.push(
-          `${ind}${withText(marker, inlineV1(todo ? todo[2]! : b.text))}${colorAttr(b.color)}`,
+          `${ind}${withText(marker, escapeLeadingMarker(inlineV1(todo ? todo[2]! : b.text)))}${colorAttr(b.color)}`,
           ...blocksToV1(b.children, depth + 1, ctx),
         );
         break;
       }
       case "quote":
         out.push(
-          `${ind}${withText(">", inlineV1(b.text))}${colorAttr(b.color)}`,
+          `${ind}${withText(">", escapeLeadingMarker(inlineV1(b.text)))}${colorAttr(b.color)}`,
           ...blocksToV1(b.children, depth + 1, ctx),
         );
         break;
@@ -1082,7 +1145,6 @@ const V1_DIVIDER_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const V1_PIPE_DELIMITER_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const V1_MEDIA_RE = /^<(video|audio|pdf|file|embed)\s+src="([^"]*)"[^>]*>(.*)<\/\1>[ \t]*$/;
 /** 줄 안의 그림 — v2 는 문단 · 목록 항목 안의 그림을 거절한다(400, 실측). */
-const V1_INLINE_IMAGE_RE = /!\[((?:\\.|[^\\\]])*)\]\(([^\s)]+)\)/g;
 
 type V1Node =
   | {
@@ -1257,6 +1319,8 @@ function v1Single(line: string): V1Node {
   if (bullet) return text("bullet", "-", bullet[1] ?? "");
   const numbered = V1_NUMBERED_RE.exec(line);
   if (numbered) return text("numbered", `${numbered[1]}.`, numbered[2] ?? "");
+  // 빈 문단도 자식을 가진다.
+  if (line.trimEnd() === EMPTY_PARAGRAPH_V1) return text("para", "", "");
   const quote = V1_QUOTE_RE.exec(line);
   if (quote) return text("quote", ">", quote[1] ?? "");
   if (
@@ -1265,7 +1329,7 @@ function v1Single(line: string): V1Node {
   ) {
     return { t: "line", text: line.trimEnd() };
   }
-  if (V1_MEDIA_RE.test(line) || /^!\[(?:\\.|[^\\\]])*\]\([^\s)]+\)[ \t]*$/.test(line)) {
+  if (V1_MEDIA_RE.test(line) || IMAGE_LINE_RE.test(line)) {
     return { t: "line", text: line.trimEnd() };
   }
   return text("para", "", line);
@@ -1391,7 +1455,8 @@ function inlineV2(v1: string): string {
         return `\uE000${maths.length - 1}\uE000`;
       }),
     )
-      .replace(/<br\s*\/?>/g, "<br />")
+      // `\<br>` 은 글자다.
+      .replace(/\\[\s\S]|<br\s*\/?>/g, (m) => (m.startsWith("\\") ? m : "<br />"))
       .replace(
         /<mention-(page|database|data-source|agent|user)((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*(?:\/>|>((?:\\.|[^<])*)<\/mention-\1>)/g,
         (_m, kind: string, attrSource: string, label: string | undefined) => {
@@ -1529,7 +1594,6 @@ function tableV2(
 
 function lineV2(line: string, ctx: WriteContext): string {
   if (line === "---") return "---";
-  if (/^<empty-block\s*\/>$/.test(line)) return "<p />";
   const toc = /^<table_of_contents((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>$/.exec(line);
   if (toc)
     return `<table-of-contents${attrString([["color", attrsOf(toc[1] ?? "").get("color")]])} />`;
@@ -1613,34 +1677,19 @@ function containerV2(node: Extract<V1Node, { t: "container" }>, ctx: WriteContex
   }
 }
 
-/** 글 블록. 문단 · 목록 안의 그림은 그 뒤 블록으로 뺀다. */
+/** 글 블록 — 글에 섞인 그림은 이미 따로 된 줄이다(`hoistInlineImages`). */
 function textV2(node: Extract<V1Node, { t: "text" }>, ctx: WriteContext): string[][] {
-  const images: string[] = [];
-  let text = node.text;
-  if (
-    node.kind !== "heading" &&
-    text.replace(V1_INLINE_IMAGE_RE, "").trim() !== "" &&
-    V1_INLINE_IMAGE_RE.test(text)
-  ) {
-    text = text
-      .replace(V1_INLINE_IMAGE_RE, (m) => {
-        images.push(m);
-        return "";
-      })
-      .replace(/[ \t]{2,}/g, " ")
-      .trim();
-  }
-  V1_INLINE_IMAGE_RE.lastIndex = 0;
-  const own = textBlockV2(node, inlineV2(text), nodesToV2(node.children, ctx));
-  return [own, ...images.map((img) => [img])];
+  return [textBlockV2(node, inlineV2(node.text), nodesToV2(node.children, ctx))];
 }
 
 /**
- * 인용 · 목록 항목의 글이 블록 표지로 시작하면 escape 한다. v1 은 `> - 항목` 을 «글이 `- 항목` 인 인용» 으로
- * 읽지만 v2 는 인용 안의 목록으로 읽는다(실측).
+ * 블록 표지로 시작하는 글을 escape 한다.
+ * - 보낼 때 — 인용 · 목록 항목. v1 은 `> - 항목` 을 «글이 `- 항목` 인 인용» 으로 읽지만 v2 는 인용 안의 목록으로 읽는다(실측).
+ * - 받을 때 — 문단 · 인용 · 목록 항목. Notion 에서 글자인 `# 글` · `- 글` · `---` 이 볼트에서 제목 · 목록 · 구분선이 되지 않게(2026-12-22 실측).
  */
-function escapeLeadingMarker(text: string): string {
+export function escapeLeadingMarker(text: string): string {
   return text
+    .replace(/^(?=([-_])(?:[ \t]*\1){2,}[ \t]*$)/, "\\")
     .replace(/^([-+*]|#{1,6}|>)(?=[ \t]|$)/, "\\$1")
     .replace(/^(\d{1,9})([.)])(?=[ \t]|$)/, "$1\\$2");
 }
@@ -1673,28 +1722,40 @@ function textBlockV2(
     case "bullet":
     case "numbered":
     case "todo": {
-      if (color) {
+      // 글도 자식도 없는 항목은 태그로 — 본문 · 컨테이너의 끝에 온 `-` · `- [ ]` 는 Notion 이 버린다(2026-12-22 실측).
+      const empty = text === "" && children.length === 0;
+      if (node.kind === "todo" && (color || text === "")) {
+        // `<ul>` 안의 `<todo>` 는 400 이다 — 할 일은 태그 하나로 선다(같은 날 실측).
+        const checked = node.marker.includes("x") ? "true" : "false";
+        const open = `<todo checked="${checked}"${colorAttrs}>`;
+        return empty ? [`${open}</todo>`] : wrapped(open, "</todo>", text, children);
+      }
+      if (color || text === "") {
+        // 글이 없고 자식만 있으면 첫 자식이 항목의 글로 읽힌다 — 태그 안에 빈 글(`<p />`)을 적는다.
         const list = node.kind === "numbered" ? "ol" : "ul";
-        const item =
-          node.kind === "todo"
-            ? `<todo checked="${node.marker.includes("x") ? "true" : "false"}"${colorAttrs}>`
-            : `<li${colorAttrs}>`;
-        const close = node.kind === "todo" ? "</todo>" : "</li>";
         const start =
           node.kind === "numbered" && node.marker !== "1."
             ? ` start="${node.marker.slice(0, -1)}"`
             : "";
-        return [`<${list}${start}>`, ...wrapped(item, close, text, children), `</${list}>`];
+        const item = empty
+          ? [`<li${colorAttrs}></li>`]
+          : wrapped(`<li${colorAttrs}>`, "</li>", text, children);
+        return [`<${list}${start}>`, ...item, `</${list}>`];
       }
       const pad = " ".repeat(node.kind === "numbered" ? node.marker.length + 1 : 2);
-      const head = text === "" ? node.marker : `${node.marker} ${text}`;
-      return [head, ...joinChunks(children).map((l) => (l === "" ? "" : pad + l))];
+      // 항목 바로 밑의 글은 항목의 글에 이어지는 줄로 읽힌다 — 목록이 아닌 첫 자식은 빈 줄로 뗀다(2026-12-22 실측).
+      const nested = LIST_RE.test(children[0]?.[0] ?? "-");
+      return [
+        `${node.marker} ${text}`,
+        ...(nested ? [] : [""]),
+        ...joinChunks(children).map((l) => (l === "" ? "" : pad + l)),
+      ];
     }
   }
 }
 
 /** v1 → v2. 우리 변환기가 만든 v1(Notion 의 v1 과 같은 모양)을 받는다. */
 export function nfmV1ToV2(v1: string, ctx: WriteContext = {}): string {
-  const lines = v1.replace(/\r\n/g, "\n").split("\n");
+  const lines = hoistInlineImages(v1.replace(/\r\n/g, "\n")).split("\n");
   return joinChunks(nodesToV2(parseV1(lines), ctx)).join("\n");
 }

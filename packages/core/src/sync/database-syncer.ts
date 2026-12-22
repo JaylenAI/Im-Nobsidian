@@ -32,6 +32,8 @@ import { PropertyMapper, RANGE_END_SUFFIX } from "../notion/property-mapper.js";
 import type { ImageHandler } from "./image-handler.js";
 import { resolvePullConflict, sameNoteContent } from "./conflict-detector.js";
 import { sameAsPendingLinks } from "../converter/notion-id-links.js";
+import type { PulledLinks } from "./pulled-links.js";
+import type { VaultTitles } from "./vault-titles.js";
 import type { PullOutcome } from "./pull-outcome.js";
 import { UpdateJournal } from "./update-journal.js";
 import {
@@ -41,6 +43,8 @@ import {
   remotePresence,
 } from "./remote-deletion.js";
 import { diffRowProperties } from "./row-properties.js";
+import type { ConversionContext } from "../types/convert.js";
+import type { LocalForms } from "./local-forms.js";
 import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import { extractAliases, noteTitle, retitledInNotion } from "./note-title.js";
 import { createdDatabaseTitle } from "./database-creator.js";
@@ -266,6 +270,27 @@ export class DatabaseSyncer {
 
   useMetaStore(store: NotionMetaStore): void {
     this.metaStore = store;
+  }
+
+  /** 링크 패스 뒤 원본의 표기를 되살릴 행. */
+  private localForms: LocalForms | undefined;
+
+  useLocalForms(forms: LocalForms): void {
+    this.localForms = forms;
+  }
+
+  /** 행 본문의 Notion 링크를 받은 자리에서 푸는 것 — 페이지와 같다. */
+  private pulledLinks: PulledLinks | undefined;
+
+  usePulledLinks(links: PulledLinks): void {
+    this.pulledLinks = links;
+  }
+
+  /** 상태 기록에 없는 행 노트를 제목으로 찾는 것 — 페이지와 같다. */
+  private vaultTitles: VaultTitles | undefined;
+
+  useVaultTitles(titles: VaultTitles): void {
+    this.vaultTitles = titles;
   }
 
   private get decorations(): PageDecorations {
@@ -744,7 +769,7 @@ export class DatabaseSyncer {
       );
       if (action === "skip") continue;
       if (!record) {
-        const name = sanitizeFileName(this.notionClient.extractTitle(page));
+        const name = await this.rowFileName(page, dbConfig.localFolder);
         // 상태 기록에 없던 같은 자리의 행 노트 — 실제 pull 은 새로 받지 않고 다시 잇는다(P7).
         const untracked = await findUntrackedNote(
           this.stateDb,
@@ -776,7 +801,7 @@ export class DatabaseSyncer {
       } else if (wasPage(record) || arrivesFromOtherDatabase(record, dbConfig)) {
         // 볼트에서 옮긴 것을 아직 올리지 않았으면 받지 않는다(pullDatabasePage).
         if (this.movedInVault(record, movingInVault)) continue;
-        const name = sanitizeFileName(this.notionClient.extractTitle(page));
+        const name = await this.rowFileName(page);
         const path = resolveDbRowPath(
           dbConfig.localFolder,
           name,
@@ -1773,6 +1798,7 @@ export class DatabaseSyncer {
       noteFiles.found?.markdown ?? mdResult.markdown,
       page.id,
     );
+    if (this.pulledLinks) markdown = await this.pulledLinks.resolve(markdown, page.id);
     // 이 행이 올린 미디어는 내려받지 않고 원래 임베드로 되돌린다 — 페이지와 같다. 행 id 와
     // 행 경로를 넘겨야 그 행이 올린 것(과 옛 캡션의 파일)을 찾는다.
     markdown = await this.imageHandler.restoreUploadedMedia(
@@ -1800,22 +1826,21 @@ export class DatabaseSyncer {
       }
     }
 
-    const content = this.pipeline.convertToMarkdown(
-      markdown,
-      {
-        direction: "pull",
-        path: "markdown-api",
-        filePath,
-        parentMode: "database",
-      },
-      {
-        properties,
-        notionExportCompact: exportCompact,
-        localContent: formLocal,
-        // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
-        notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
-      },
-    );
+    const context: ConversionContext = {
+      direction: "pull",
+      path: "markdown-api",
+      filePath,
+      parentMode: "database",
+    };
+    const metadata = {
+      properties,
+      notionExportCompact: exportCompact,
+      localContent: formLocal,
+      // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
+      notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
+    };
+    const content = this.pipeline.convertToMarkdown(markdown, context, metadata);
+    this.localForms?.remember(page.id, content, context, metadata);
     return {
       content,
       title,
@@ -1884,6 +1909,21 @@ export class DatabaseSyncer {
       (untracked.has(path) || foldedOwnerOf(this.stateDb, path, pageId)
         ? { notionPageId: null }
         : null);
+  }
+
+  /**
+   * 새로 놓을 행의 파일 이름(확장자 없이) — 행을 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면
+   * 제목으로.
+   *
+   * @param folder DB 폴더 — 주면 이 제목을 적은 노트가 상태 기록 없이 있을 때 그 노트의 이름을 쓴다(다시 잇는다).
+   */
+  private async rowFileName(page: PageObjectResponse, folder?: string): Promise<string> {
+    const title = this.notionClient.extractTitle(page);
+    return (
+      (await this.metaStore?.placeOf(page.id))?.file ??
+      (folder === undefined ? undefined : await this.vaultTitles?.fileNameFor(folder, title)) ??
+      sanitizeFileName(title)
+    );
   }
 
   /** 되살린 행의 경로를 가져가고 비운다. */
@@ -2287,9 +2327,11 @@ export class DatabaseSyncer {
     dbConfig: DatabaseSyncConfig,
     seen: { folderFiles?: RowFolderFiles },
   ): Promise<PullOutcome> {
-    const safeName = sanitizeFileName(this.notionClient.extractTitle(page));
-
     const existingRecord = this.stateDb.getByNotionId(page.id);
+    const safeName = await this.rowFileName(
+      page,
+      existingRecord ? undefined : dbConfig.localFolder,
+    );
     // F24: 동명 형제 DB 폴더 분리 후 레코드가 옛 공유 폴더를 가리키면(직속 아님) 현재
     // 폴더 기준으로 경로를 재산정해 재배치한다. 파일 이동은 overwrite 확정 후에만 —
     // local-first 스킵/충돌이면 원위치를 보존한다. 재산정은 resolveDbRowPath 를 그대로
@@ -2381,11 +2423,12 @@ export class DatabaseSyncer {
       else if (outcome) return outcome;
       else {
         // 자연 이름에 있던 다른 노트다 — 예전처럼 id 를 붙인 새 이름으로 받는다.
+        const ownName = await this.rowFileName(page);
         filePath = resolveDbRowPath(
           dbConfig.localFolder,
-          safeName,
+          ownName,
           page.id,
-          await this.rowPathOwners(dbConfig.localFolder, safeName, page.id),
+          await this.rowPathOwners(dbConfig.localFolder, ownName, page.id),
         );
         rendered = await this.renderRow(page, filePath, { localPath: filePath });
         seen.folderFiles = rendered.folderFiles;

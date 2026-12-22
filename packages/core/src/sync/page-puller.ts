@@ -17,13 +17,7 @@ import {
   type ChildTag,
 } from "../converter/child-tags.js";
 import { notionBodyToObsidian, pageBlocksToObsidian } from "./page-body.js";
-import {
-  notionBlockLinkIds,
-  resolveNotionBlockLinks,
-  resolveNotionIdWikilinks,
-  sameAsPendingLinks,
-} from "../converter/notion-id-links.js";
-import { readBlockAnchors } from "./block-anchors.js";
+import { sameAsPendingLinks } from "../converter/notion-id-links.js";
 import type { ConversionPipeline } from "../converter/pipeline.js";
 import { isCompactExport } from "../converter/post-processors/block-spacer.js";
 import type { NotionClient } from "../notion/client.js";
@@ -35,7 +29,7 @@ import {
 import type { PropertyMapper } from "../notion/property-mapper.js";
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { Config } from "../types/config.js";
-import type { PreserveMarker } from "../types/convert.js";
+import type { ConversionContext, PreserveMarker } from "../types/convert.js";
 import type { Conflict, RemoteChange, SyncRecord } from "../types/sync.js";
 import { inClaimOrder, pagePathCandidates } from "../utils/db-row-path.js";
 import { computeHash } from "../utils/hash.js";
@@ -46,7 +40,12 @@ import { stripMarkdownExtension } from "../utils/markdown-path.js";
 import { resolvePullConflict, sameNoteContent } from "./conflict-detector.js";
 import type { DatabaseDiscovery } from "./database-discovery.js";
 import type { DatabaseSyncer, PlannedResolution } from "./database-syncer.js";
-import { childFolderOf, folderNoteOf, isFolderRecord } from "./folder-container.js";
+import {
+  childFolderOf,
+  folderNoteOf,
+  isFolderRecord,
+  isFolderNotePath,
+} from "./folder-container.js";
 import type { FolderPlacement } from "./folder-placement.js";
 import { uploadedFileNameFromUrl, type ImageHandler } from "./image-handler.js";
 import { PageDecorations } from "./page-decorations.js";
@@ -61,6 +60,9 @@ import type { RemoteDriftChecker } from "./remote-drift.js";
 import { remoteBodyFingerprint } from "./remote-observation.js";
 import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import type { RunObservation } from "./run-observation.js";
+import type { LocalForms } from "./local-forms.js";
+import type { PulledLinks } from "./pulled-links.js";
+import type { VaultTitles } from "./vault-titles.js";
 import { readLocalNote, type VaultFS } from "./vault-fs.js";
 import {
   findUntrackedNote,
@@ -159,6 +161,9 @@ export class PagePuller {
     private readonly detector: RemoteDetector,
     private readonly discovery: DatabaseDiscovery,
     private readonly fileHandler: FileHandler,
+    private readonly pulledLinks: PulledLinks,
+    private readonly localForms: LocalForms,
+    private readonly vaultTitles: VaultTitles,
     /** 메타 DB(ADR-061) — 없으면 받기 직전의 로컬 노트로만 로컬 표기를 되살린다. */
     private readonly metaStore?: NotionMetaStore,
   ) {}
@@ -176,6 +181,7 @@ export class PagePuller {
     this.vacatedFolders.clear();
     this.unlinkedVault = !this.stateDb.getAll().some((record) => record.notionPageId !== null);
     this.metaStore?.startRun();
+    this.vaultTitles.startRun();
   }
 
   /**
@@ -246,11 +252,13 @@ export class PagePuller {
    * 경로를 얻었다. 그래서 그 페이지들을 놓인 자리 안에서 ID 순으로 바꿔 놓고, 뒤 차례는 앞 차례가 경로를 고를
    * 때까지 기다린다. 돌려준 차례대로 일을 시작해야 한다 — 앞 차례가 늘 먼저 시작하므로 서로 기다리는 일은 없다.
    */
-  orderCreates<T extends RemoteChange>(changes: readonly T[]): T[] {
-    const titleOf = (change: T): string | null =>
-      change.type === "created" && change.title !== undefined
-        ? sanitizeFileName(change.title)
-        : null;
+  async orderCreates<T extends RemoteChange>(changes: readonly T[]): Promise<T[]> {
+    const names = new Map<T, string>();
+    for (const change of changes) {
+      if (change.type !== "created" || change.title === undefined) continue;
+      names.set(change, await this.fileNameFor(change.pageId, change.title));
+    }
+    const titleOf = (change: T): string | null => names.get(change) ?? null;
     const counts = new Map<string, number>();
     for (const change of changes) {
       const title = titleOf(change);
@@ -282,6 +290,19 @@ export class PagePuller {
   }
 
   /**
+   * 새로 받을 페이지의 파일 이름(확장자 없이) — 노트를 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면 제목으로.
+   *
+   * @param folder 놓일 폴더 — 주면 그 폴더에 이 제목을 적은 노트가 상태 기록 없이 있을 때 그 노트의 이름을 쓴다(다시 잇는다).
+   */
+  async fileNameFor(pageId: string, title: string, folder?: string): Promise<string> {
+    return (
+      (await this.metaStore?.placeOf(pageId))?.file ??
+      (folder === undefined ? undefined : await this.vaultTitles.fileNameFor(folder, title)) ??
+      sanitizeFileName(title)
+    );
+  }
+
+  /**
    * @returns 쓴 노트(폴더) 경로. 동기화에서 뺀 자리에 놓일 페이지면 `excluded` — 받지 않았다.
    */
   async pullCreate(pageId: string): Promise<PulledCreate> {
@@ -300,9 +321,10 @@ export class PagePuller {
   async plannedExclusion(pageId: string): Promise<string | null> {
     if (!this.vaultFs.excludesPath) return null;
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
+    const parent = await this.resolveParentPath(page);
     return this.excludedCreatePath(
-      await this.resolveParentPath(page),
-      sanitizeFileName(this.notionClient.extractTitle(page)),
+      parent,
+      await this.fileNameFor(pageId, this.notionClient.extractTitle(page), parent),
     );
   }
 
@@ -314,7 +336,7 @@ export class PagePuller {
   async plannedNotePath(pageId: string): Promise<string> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const parent = await this.resolveParentPath(page);
-    const name = `${sanitizeFileName(this.notionClient.extractTitle(page))}.md`;
+    const name = `${await this.fileNameFor(pageId, this.notionClient.extractTitle(page), parent)}.md`;
     return parent ? `${parent}/${name}` : name;
   }
 
@@ -335,8 +357,8 @@ export class PagePuller {
   } | null> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = sanitizeFileName(title);
     const parentPath = await this.resolveParentPath(page);
+    const safeName = await this.fileNameFor(pageId, title, parentPath);
     if (this.excludedCreatePath(parentPath, safeName) !== null) return null;
     const folder = parentPath ? `${parentPath}/${safeName}` : safeName;
     const untrackedIn = (dir: string) =>
@@ -436,9 +458,8 @@ export class PagePuller {
   private async createPulledPage(pageId: string): Promise<PulledCreate> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = sanitizeFileName(title);
-
     const parentPath = await this.resolveParentPath(page);
+    const safeName = await this.fileNameFor(pageId, title, parentPath);
     // 뺀 자리에 놓일 페이지는 받지 않는다 — 받은 노트는 목록에서 빠져 push 가 보지 못하고, 사용자가 뺀 폴더에 파일이 생긴다.
     const excluded = this.excludedCreatePath(parentPath, safeName);
     if (excluded !== null) return { path: excluded, excluded: true };
@@ -463,7 +484,7 @@ export class PagePuller {
     }
 
     // 노트를 올린 볼트가 폴더 옆에 두었으면(`X.md` + `X/`) 같은 자리에 — 하위 페이지는 `X/` 에 든다(P29 · 메타 DB).
-    const beside = hasChildPages && (await this.metaStore?.noteFor(pageId))?.layout === "beside";
+    const beside = hasChildPages && (await this.metaStore?.placeOf(pageId))?.layout === "beside";
     const asFolderNote = hasChildPages && !beside;
     const fileType: "file" | "folder-note" = asFolderNote ? "folder-note" : "file";
     const childFolder = parentPath ? `${parentPath}/${safeName}` : safeName;
@@ -513,7 +534,9 @@ export class PagePuller {
       }
       // 자연 이름에 있던 다른 노트다 — 예전처럼 id 를 붙인 새 이름으로 받는다.
       this.claimedPaths.delete(pathKey(filePath));
-      filePath = (await this.resolveUniqueFilePath(noteDir, safeName, pageId)).path;
+      // 하위 페이지가 있으면 폴더를 이미 그 이름으로 두었다.
+      const ownName = hasChildPages ? safeName : await this.fileNameFor(pageId, title);
+      filePath = (await this.resolveUniqueFilePath(noteDir, ownName, pageId)).path;
       rendered = await render(filePath);
     } else {
       rendered = await render(filePath);
@@ -767,10 +790,16 @@ export class PagePuller {
     // 받은 원격이 지난 사본 그대로인지 내용으로 가른다 — push 와 같은 규칙(N-05). 렌더한 글이
     // 달라도 받을 것이 없으면, 그 사이 로컬 편집을 충돌로 올리지 않는다. 사라진 파일은 되살린다.
     // 이 도구가 이 노트를 쓰다 끊긴 원격도 받을 것이 없다 — 노트는 그때 보내던 글 그대로라 push 가 마저 올린다.
+    const sameRemote =
+      localExists && (await this.drift.unchangedSinceSync(record, page, rendered.bodyFingerprint));
+    // 같은 분 안이라 확인하러 읽었을 뿐이고 그대로다 — 노트를 받은 모양으로 다시 쓰지 않는다(행은 unverifiedRowUnchanged).
+    // 수정 시각이 바뀐 페이지는 본문이 같아도 자식 링크가 늘었을 수 있어 받는다. 폴더 노트는 같은 분 안에도 그렇다.
+    if (sameRemote && change.unverified === true && !isFolderNotePath(record.obsidianPath)) {
+      this.observation.record(record.id, page, rendered.bodyFingerprint);
+      return { action: "unchanged", path: record.obsidianPath };
+    }
     const remoteUnchanged =
-      localExists &&
-      ((await this.drift.unchangedSinceSync(record, page, rendered.bodyFingerprint)) ||
-        this.drift.interruptedOwnWrite(record, page, localContent));
+      localExists && (sameRemote || this.drift.interruptedOwnWrite(record, page, localContent));
 
     const resolution = resolvePullConflict({
       record,
@@ -1048,23 +1077,22 @@ export class PagePuller {
     }
 
     const markers = input.local?.markers ?? [];
-    const content = this.pipeline.convertToMarkdown(
-      markdown,
-      {
-        direction: "pull",
-        path: "markdown-api",
-        filePath,
-        parentMode: this.config.notion.parentMode,
-      },
-      {
-        properties,
-        preserveMarkers: markers.length > 0 ? markers : undefined,
-        notionExportCompact: input.fetched.compact,
-        localContent: input.local?.content,
-        notionKeys,
-        remoteChildren: input.fetched.children,
-      },
-    );
+    const context: ConversionContext = {
+      direction: "pull",
+      path: "markdown-api",
+      filePath,
+      parentMode: this.config.notion.parentMode,
+    };
+    const metadata = {
+      properties,
+      preserveMarkers: markers.length > 0 ? markers : undefined,
+      notionExportCompact: input.fetched.compact,
+      localContent: input.local?.content,
+      notionKeys,
+      remoteChildren: input.fetched.children,
+    };
+    const content = this.pipeline.convertToMarkdown(markdown, context, metadata);
+    this.localForms.remember(pageId, content, context, metadata);
     return { content, properties };
   }
 
@@ -1105,13 +1133,11 @@ export class PagePuller {
         this.detector.noteBodyChildren(pageId, result.markdown);
         const { found, holdsAll } = noteFilesOf(result.markdown);
         return {
-          content: await this.resolveBlockLinks(
-            this.resolveNotionIdWikilinks(
-              await notionBodyToObsidian(
-                this.notionClient,
-                found?.markdown ?? result.markdown,
-                pageId,
-              ),
+          content: await this.pulledLinks.resolve(
+            await notionBodyToObsidian(
+              this.notionClient,
+              found?.markdown ?? result.markdown,
+              pageId,
             ),
             pageId,
           ),
@@ -1147,10 +1173,7 @@ export class PagePuller {
     this.discovery.collectInlineDbRefs(pageId, fallback.markdown);
     this.detector.noteBodyChildren(pageId, fallback.markdown);
     return {
-      content: await this.resolveBlockLinks(
-        this.resolveNotionIdWikilinks(fallback.content),
-        pageId,
-      ),
+      content: await this.pulledLinks.resolve(fallback.content, pageId),
       compact: isCompactExport(fallback.markdown),
       children: extractChildTags(fallback.markdown),
       fingerprint: null,
@@ -1351,7 +1374,7 @@ export class PagePuller {
       const parentPage = await this.notionClient.getPage(parentId);
       const parentTitle = this.notionClient.extractTitle(parentPage);
       const grandparentPath = await this.resolveParentPath(parentPage);
-      const safeName = sanitizeFileName(parentTitle);
+      const safeName = await this.fileNameFor(parentId, parentTitle, grandparentPath);
       return grandparentPath ? `${grandparentPath}/${safeName}` : safeName;
     } catch (error) {
       // 이 통합이 볼 수 없는 부모(없음 · 권한 없음)만 볼트 맨 위로 받는다. 일시 오류까지 ""로 바꾸면 노트가
@@ -1468,30 +1491,6 @@ export class PagePuller {
    */
   private foldedOwner(candidate: string, pageId: string): boolean {
     return foldedOwnerOf(this.stateDb, candidate, pageId);
-  }
-
-  // pull 시 url 기반 page mention 은 `[[notion:<id>]]` 로 1차 변환된다(notionEnhancedToObsidian).
-  // 이를 state DB 역조회로 원래 `[[제목]]` 위키링크로 복원해 push↔pull 라운드트립을 수렴시킨다.
-  // 볼트 밖/미추적 페이지면 `[[notion:<id>]]` 를 그대로 두어 정보 손실을 막는다.
-  private resolveNotionIdWikilinks(markdown: string): string {
-    return resolveNotionIdWikilinks(
-      markdown,
-      (id) => this.stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null,
-    ).markdown;
-  }
-
-  /**
-   * 볼트에 있는 페이지로 가는 블록 링크를 `[[노트#제목]]` 으로 — 그 블록을 읽어 앵커를 안다(anchor-links). 아직 받지
-   * 않은 페이지로 가는 것은 pull 끝의 링크 패스가 푼다.
-   */
-  private async resolveBlockLinks(markdown: string, pageId: string): Promise<string> {
-    const pathOf = (id: string): string | null =>
-      this.stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null;
-    const blockIds = notionBlockLinkIds(markdown, pathOf);
-    if (blockIds.length === 0) return markdown;
-    const anchors = await readBlockAnchors(this.notionClient, blockIds);
-    return resolveNotionBlockLinks(markdown, pathOf, (id) => anchors.get(id) ?? null, pageId)
-      .markdown;
   }
 
   private async ensureDbSchema(): Promise<void> {

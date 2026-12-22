@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { getLogger, setLogger } from "../../src/utils/logger.js";
 import { ConversionPipeline } from "../../src/converter/pipeline.js";
 import { FrontmatterExtractor } from "../../src/converter/pre-processors/frontmatter.js";
 import { WikilinkResolver } from "../../src/converter/pre-processors/wikilink.js";
@@ -540,5 +541,22 @@ Content here.`;
     expect(pullResult).toContain("status: active");
     expect(pullResult).toContain("priority: 3");
     expect(pullResult).toContain("# My Note");
+  });
+});
+
+describe("변환 실패 로그", () => {
+  it("어느 노트인지와 이유만 남긴다 — 노트의 글은 남기지 않는다", () => {
+    const original = getLogger();
+    const logged: unknown[][] = [];
+    setLogger({ ...original, warn: (...args: unknown[]) => void logged.push(args) });
+    try {
+      createDefaultPipeline().convertToNotion("---\na: >전화 010\n---\n\n본문 비밀\n", pushContext);
+    } finally {
+      setLogger(original);
+    }
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toHaveLength(1);
+    expect(logged[0]![0]).toContain("test.md");
+    expect(String(logged[0]![0])).not.toMatch(/010|비밀/);
   });
 });

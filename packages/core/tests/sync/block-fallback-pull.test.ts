@@ -123,6 +123,7 @@ describe("블록 API 폴백 pull — 볼트 모양", () => {
       discovery: { collectInlineDbRefs: (pageId: string, markdown: string) => void };
     };
     const collect = vi.spyOn(orchestrator.discovery, "collectInlineDbRefs");
+    notion.client.getPageMarkdown.mockClear();
     const fetched = await orchestrator.puller.fetchPageMarkdown(pageA);
     const { content } = fetched;
 

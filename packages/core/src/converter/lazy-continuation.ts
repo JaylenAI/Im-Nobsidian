@@ -30,7 +30,8 @@ const LIST_ITEM_RE = new RegExp(String.raw`^${LIST_MARKER_SOURCE}(?:[\t ]|$)`);
  * 앞 문단에 이어 붙지 않는 줄 — 제목 · 인용 · 콜아웃 머리 · 구분선은 문단을 끊고, 표 · 빈 블록은 각
  * 변환이 띄우고, 보존 마커는 앞 블록에 붙어 있어야 한다.
  */
-const NOT_LAZY_RE = /^(?:#{1,6}(?:[\t ]|$)|>|\[!|(?:[-*_][\t ]*){3,}$|\||<br\s*\/?>[\t ]*$|%%)/;
+const NOT_LAZY_RE =
+  /^(?:#{1,6}(?:[\t ]|$)|>|\[!(?!\[)|(?:[-*_][\t ]*){3,}$|\||<br\s*\/?>[\t ]*$|%%)/;
 /** 문단이 아닌 줄 — 뒤 줄이 이어 붙을 문단이 없다. */
 const NOT_PARAGRAPH_RE = /^(?:#{1,6}(?:[\t ]|$)|(?:[-*_][\t ]*){3,}$|\||<br\s*\/?>[\t ]*$|\$\$|%%)/;
 
@@ -85,7 +86,12 @@ function continuesLazily(previous: QuotedLine, line: QuotedLine): boolean {
   if (previous.body === "" || NOT_PARAGRAPH_RE.test(previous.body)) return false;
   if (previous.quote === line.quote) {
     const inList = LIST_ITEM_RE.test(previous.body) || previous.indent !== "";
-    return inList && line.indent === "";
+    if (inList && line.indent === "") return true;
+    // 더 깊은 항목 뒤의 얕은 자식 글 — 맨 바깥 목록과 같다(C3).
+    return continuesListParagraph(
+      `${previous.indent}${previous.body}`,
+      `${line.indent}${line.body}`,
+    );
   }
   return depth(previous.quote) > depth(line.quote) && previous.quote.startsWith(line.quote);
 }

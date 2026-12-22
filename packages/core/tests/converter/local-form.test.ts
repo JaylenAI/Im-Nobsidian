@@ -131,10 +131,13 @@ describe("pull — 되살리지 않는 노트", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("받은 글이 frontmatter 처럼 보이지만 읽지 못하면 — 받은 글 그대로", () => {
-    // Notion 의 구분선 · 문단이 frontmatter 모양으로 받아진 노트. 읽지 못하는 노트끼리는 꼴을 견줄 수 없다 —
-    // 견주면 로컬 문단이 Notion 에서 고친 문단을 덮는다.
-    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘\n");
+  it("구분선으로 시작하는 본문 — 속성으로 읽히지 않게 빈 줄을 앞에 두고 받는다", () => {
+    // 예전에는 `---` 사이 글이 노트의 속성이 됐다 — 읽지 못하는 YAML 이면 속성 전체가 깨지고, 다음 push 는 그
+    // 글을 본문에서 뺐다(P30).
+    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe(
+      "\n---\n\na: [\n\n---\n\n문단 둘\n",
+    );
+    expect(pull("---\nkey: 값\n---\n문단")).toBe("\n---\n\nkey: 값\n\n---\n\n문단\n");
   });
 });
 
@@ -517,7 +520,7 @@ describe("pull — Obsidian 이 Notion 과 다르게 읽는 로컬 표기는 남
       "인용의 자식을 네 칸으로 쓴 옛 노트",
       "> 인용\n\t자식\n문단",
       "> 인용\n\n    자식\n\n문단\n",
-      "  자식",
+      "> 자식",
     ],
     ["문단의 자식 목록", "문단\n\t- 항목\n다음", "문단\n\n    - 항목\n\n다음\n", "  - 항목"],
     [
@@ -549,6 +552,15 @@ describe("pull — Obsidian 이 Notion 과 다르게 읽는 로컬 표기는 남
 describe("pull — Obsidian 에서 깨져 보이는 로컬 표기는 남기지 않는다 (2026-10-21 실볼트 사본)", () => {
   // 옛 pull 이 남긴 글은 push 가 받은 글과 같은 꼴로 보낸다 — 그래서 고친 변환기로 다시 그려도(`--rerender`)
   // 로컬 글이 남았다. 실볼트 사본의 임베드 5노트 · 탭 6노트.
+  it("더한 블록 수가 볼트의 블록 수와 우연히 맞아도 고치지 않은 목록의 빈 줄 · 표기를 지킨다", () => {
+    const note = "머리\n\n1. 하나\n\n- [ ] 둘\n\n- __셋__\n\n- __넷__\n\n> [!note]- 끝\n> 본문\n";
+    const received = pull(
+      '머리\n새 문단\n---\n끝 문단\n1. 하나\n- [ ] 둘\n- **셋**\n- **넷**\n<callout icon="📝">\n\t끝\n\t본문\n</callout>',
+      note,
+    );
+    expect(received).toBe(note.replace("머리\n", "머리\n\n새 문단\n\n---\n\n끝 문단\n"));
+  });
+
   it("캡션 있는 임베드를 원시 태그로 받아 둔 노트 — 받은 링크로, 다른 로컬 표기는 그대로", () => {
     const exported = '> [!tip] 팁\n<embed src="https://example.com/v">발표 영상</embed>';
     const local = '> [!tip]- 팁\n\n<embed src="https://example.com/v">발표 영상</embed>\n';

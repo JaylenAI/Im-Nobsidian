@@ -3,6 +3,8 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  ARCHIVED_KEY,
+  archivedSource,
   coverSource,
   iconSource,
   iconValueOf,
@@ -89,5 +91,19 @@ describe("frontmatter → 보낼 커버", () => {
     expect(isDecorationValue("icon", "🥑")).toBe(true);
     expect(isDecorationValue("cover", "표지")).toBe(false);
     expect(isDecorationValue("icon", "")).toBe(false);
+  });
+});
+
+describe("frontmatter → 보관", () => {
+  it("true 는 보관, false · 빈 값은 풀기, 그 밖은 보내지 않는다", () => {
+    for (const on of [true, "true", " True "]) {
+      expect(archivedSource(on)).toEqual({ kind: "request", request: { is_archived: true } });
+    }
+    for (const off of [false, "false", "", null, undefined]) {
+      expect(archivedSource(off)).toEqual({ kind: "clear" });
+    }
+    expect(archivedSource("어제")).toMatchObject({ kind: "invalid" });
+    expect(isDecorationValue(ARCHIVED_KEY, true)).toBe(true);
+    expect(isDecorationValue(ARCHIVED_KEY, false)).toBe(false);
   });
 });

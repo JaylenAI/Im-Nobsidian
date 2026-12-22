@@ -32,6 +32,7 @@ import type { BlockRequest } from "../notion/block-tree.js";
 import { richTextChunks } from "../notion/rich-text.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { normalizeNotionId } from "../utils/id.js";
+import { hoistInlineImages, IMAGE_ALT_SOURCE } from "./inline-forms.js";
 import { notionCodeLanguage } from "./code-language.js";
 import { apiColor, nfmInlineToRichText, type NfmRichText } from "./nfm-inline.js";
 import { nfmAttrValue, parseNfmAttrs, type NfmAttrs } from "./nfm-attrs.js";
@@ -53,7 +54,7 @@ export interface NfmToBlocksOptions {
 
 /** NFM 을 블록으로. 블록 API 의 깊이 · 개수 한도는 보내는 쪽이 나눈다(`NotionClient.appendBlockTree`). */
 export function nfmToBlocks(nfm: string, options: NfmToBlocksOptions = {}): NfmBlock[] {
-  const lines = nfm.split("\n");
+  const lines = hoistInlineImages(nfm).split("\n");
   return prune(new NfmBlockParser(lines, options).parse(0, lines.length).map((p) => p.block));
 }
 
@@ -63,7 +64,7 @@ export function nfmToBlocks(nfm: string, options: NfmToBlocksOptions = {}): NfmB
  * pull 도 이 규칙으로 콜아웃의 글과 자식을 가른다.
  */
 export function startsWithParagraph(lines: readonly string[]): boolean {
-  return new NfmBlockParser(lines, {}).parse(0, lines.length)[0]?.plain === true;
+  return new NfmBlockParser(lines, {}).first()?.plain === true;
 }
 
 // ─── 줄 ───
@@ -81,7 +82,7 @@ const TOC_RE = /^<table_of_contents((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>[ \t]*$
 const UNKNOWN_RE = /^<unknown((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>[ \t]*$/;
 const CHILD_TAG_RE = /^<(page|database)\s[^>]*>.*<\/\1>[ \t]*$/;
 const MEDIA_RE = /^<(video|audio|pdf|file|embed)\s+src="([^"]*)"[^>]*>(.*)<\/\1>[ \t]*$/;
-const IMAGE_RE = /^!\[((?:\\.|[^\\\]])*)\]\(([^\s)]+)\)[ \t]*$/;
+const IMAGE_RE = new RegExp(String.raw`^!\[(${IMAGE_ALT_SOURCE})\]\(([^\s)]+)\)[ \t]*$`);
 const DIVIDER_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const HEADING_RE = /^(#{1,6})[ \t]+(\S.*)$/;
 const TODO_RE = /^[-*+][ \t]+\[([ xX])\](?:[ \t]+(.*))?$/;
@@ -146,6 +147,19 @@ class NfmBlockParser {
       if (!("blocks" in parsed) && parsed.nests) stack.push({ width, parsed });
     }
     return roots;
+  }
+
+  /** 첫 블록만 — 뒤의 줄은 읽지 않는다. 큰 표가 든 몸통을 통째로 읽으면 노트 하나에 100ms 넘게 걸렸다(실측). */
+  first(): Parsed | null {
+    let i = this.firstLine(0, this.lines.length);
+    while (i < this.lines.length) {
+      const width = /^[ \t]*/.exec(this.lines[i]!)![0].length;
+      const { parsed, next } = this.block(i, this.lines.length, width);
+      if (parsed !== null)
+        return "blocks" in parsed ? (parsed.blocks.map(leaf)[0] ?? null) : parsed;
+      i = this.firstLine(next, this.lines.length);
+    }
+    return null;
   }
 
   /** `i` 줄에서 시작하는 블록과 그 다음 줄. 만들지 않는 블록이면 parsed 가 null. */

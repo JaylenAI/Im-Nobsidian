@@ -34,11 +34,17 @@ export const NATIVE_ICON_COLORS: readonly string[] = [
 /** 색을 적지 않은 Notion 아이콘의 색 — Notion 이 정한다. 이 색은 frontmatter 에 적지 않는다. */
 const DEFAULT_ICON_COLOR = "gray";
 
-/** frontmatter 의 아이콘 · 커버 키. */
-export const DECORATION_KEYS = ["icon", "cover"] as const;
+/**
+ * Notion 에서 보관한 페이지임을 적는 frontmatter 키 — 값은 `true` 다. 보관하지 않았으면 적지 않는다. 흔한 `archived` 는
+ * 사용자의 속성과 겹쳐 쓰지 않는다.
+ */
+export const ARCHIVED_KEY = "notion-archived";
+
+/** 속성이 아니라 페이지 자체의 것을 적는 frontmatter 키 — 아이콘 · 커버 · 보관. */
+export const DECORATION_KEYS = ["icon", "cover", ARCHIVED_KEY] as const;
 export type DecorationKey = (typeof DECORATION_KEYS)[number];
 
-/** frontmatter 키가 아이콘 · 커버인가. */
+/** frontmatter 키가 아이콘 · 커버 · 보관인가. */
 export function isDecorationKey(key: string): key is DecorationKey {
   return (DECORATION_KEYS as readonly string[]).includes(key);
 }
@@ -47,6 +53,7 @@ export function isDecorationKey(key: string): key is DecorationKey {
 export const DECORATION_LABELS: Readonly<Record<DecorationKey, string>> = {
   icon: "아이콘",
   cover: "커버",
+  [ARCHIVED_KEY]: "보관",
 };
 
 /**
@@ -136,9 +143,26 @@ export function coverSource(value: unknown): DecorationSource {
   return linkSource(text) ?? { kind: "invalid", reason: "이미지 주소 · [[파일]] 이 아니다" };
 }
 
-/** 이 값을 아이콘 · 커버로 보낼 수 있는가 — 읽을 수 없거나 비었으면 아니다. */
+/**
+ * frontmatter 의 보관 값이 Notion 에 무엇이 되나 — `true` 면 보관하고, 비었거나 `false` 면 보관을 푼다. 글자로 적은 것도
+ * 읽는다(속성 타입이 글이면 Obsidian 이 `"true"` 로 적는다).
+ */
+export function archivedSource(value: unknown): DecorationSource {
+  const text = textOf(value)?.toLowerCase() ?? null;
+  if (text === null || text === "false") return { kind: "clear" };
+  if (text === "true") return { kind: "request", request: { is_archived: true } };
+  return { kind: "invalid", reason: "true · false 가 아니다" };
+}
+
+/** `key` 의 값이 Notion 에 무엇이 되나. */
+export function decorationSource(key: DecorationKey, value: unknown): DecorationSource {
+  if (key === "icon") return iconSource(value);
+  return key === "cover" ? coverSource(value) : archivedSource(value);
+}
+
+/** 이 값을 아이콘 · 커버 · 보관으로 보낼 수 있는가 — 읽을 수 없거나 비었으면 아니다. */
 export function isDecorationValue(key: DecorationKey, value: unknown): boolean {
-  const source = key === "icon" ? iconSource(value) : coverSource(value);
+  const source = decorationSource(key, value);
   return source.kind !== "invalid" && source.kind !== "clear";
 }
 

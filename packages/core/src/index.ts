@@ -12,6 +12,7 @@ export type {
   PullOptions,
   SyncOptions,
   PushResult,
+  OverLimitSkip,
   ReadOnlySkip,
   PullResult,
   SchemaFollowed,
@@ -81,6 +82,7 @@ export {
   StateDbUnavailableError,
   SavedStateDbError,
   SAVED_STATE_TABLES_QUERY,
+  NoteLinkIndex,
   WIKILINK_LOOKUPS,
   wikilinkLookupsIn,
   StateLock,
@@ -354,6 +356,8 @@ export {
 // 마커 포맷 세부는 core 내부 전용이지만, 브랜드 토큰만은 플러그인 미리보기 렌더링 등
 // 패키지 외부 소비자도 마커를 식별해야 하므로 단일 진실원으로 공개한다.
 export { MARKER_BRAND } from "./constants/markers.js";
+/** 이 엔진이 말하는 Notion API 의 판 — 라이브 회귀 스크립트가 같은 판으로 견준다. */
+export { NOTION_API_VERSION } from "./constants/notion-api.js";
 
 // 디자인 마커 읽기(U-01) — 플러그인 렌더러가 마커가 칠하는 것을 읽는다. 마커 모양은 core 의 것이다.
 export { readDesignLine, hasDesignMarker, parseDesignColor } from "./converter/design-markers.js";

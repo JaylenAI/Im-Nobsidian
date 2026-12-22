@@ -44,6 +44,17 @@ function isFileNameOf(title: string, fileName: string): boolean {
   );
 }
 
+/**
+ * 다른 볼트가 제목으로 지으면 달라질 파일 이름(확장자 없이) — 제목에서 나오는 이름이면(동명을 가른 id 접미사 포함) undefined.
+ *
+ * @param frontmatter 올린 노트의 frontmatter — 제목은 {@link noteTitle} 로 정한다.
+ */
+export function ownFileName(frontmatter: Frontmatter, path: string): string | undefined {
+  const name = sanitizeFileName(wikilinkTitleFromPath(path));
+  const natural = sanitizeFileName(noteTitle(frontmatter, path));
+  return name === natural || withoutPageIdSuffix(name) === natural ? undefined : name;
+}
+
 /** 이 제목이 이 경로의 파일 이름을 따르는가 — pull 이 이 제목으로 그 파일 이름을 붙였을 경우. */
 export function followsFileName(title: string, path: string): boolean {
   return isFileNameOf(title, wikilinkTitleFromPath(path));

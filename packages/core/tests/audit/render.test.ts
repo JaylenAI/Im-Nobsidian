@@ -24,7 +24,25 @@ describe("한 줄 규칙(①~④) — 코드 안은 보지 않는다", () => {
   });
 });
 
+describe("① 들여쓴 콜아웃", () => {
+  it("목록 항목의 자식이면 정상이다 — Obsidian 은 콜아웃으로 그린다", () => {
+    expect(codes(lines("- 항목", "    - 안쪽", "        > [!tip] 제목", "        > 본문"))).toEqual(
+      [],
+    );
+    expect(codes(lines("- 항목", "  - 안쪽", "    > [!tip] 제목", "    > 본문"))).toEqual([]);
+  });
+
+  it("목록 밖이거나 항목 내용보다 네 칸 넘게 깊으면 잡는다", () => {
+    expect(codes(lines("    > [!tip] 제목"))).toEqual(["①@1"]);
+    expect(codes(lines("- 항목", "      > [!tip] 제목"))).toEqual(["①@2"]);
+  });
+});
+
 describe("⑧ 닫히지 않은 코드펜스", () => {
+  it("목록 표시와 같은 줄에서 연 코드는 닫힌 코드다", () => {
+    expect(lintRenderedMarkdown("- ```js\n  a()\n  ```\n\n뒤 글\n")).toEqual([]);
+  });
+
   it("코드 속 펜스 모양 줄은 세지 않는다 — 개수가 홀수여도 짝이 맞으면 정상", () => {
     expect(codes(lines("````md", "```js", "x", "````", "끝"))).toEqual([]);
     expect(codes(lines("```", "```bash", "ls", "```"))).toEqual([]);

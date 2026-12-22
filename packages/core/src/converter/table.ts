@@ -27,6 +27,7 @@ import {
   type TableMarkerPart,
 } from "../constants/markers.js";
 import { inlineCodeRanges } from "../utils/md-regions.js";
+import { cellImagesToLinks, cellLinksToImages } from "./inline-forms.js";
 import {
   CONTAINER_PREFIX_SOURCE,
   classifyContainerLines,
@@ -154,7 +155,7 @@ function isAlignmentRow(cells: readonly NfmCell[]): boolean {
 function toTableCell(raw: string): string {
   return mapCellCode(
     raw.trim().replace(/\r?\n/g, "<br>"),
-    (text) => text.replace(CELL_PIPES_RE, ESCAPED_PIPE),
+    (text) => cellLinksToImages(text).replace(CELL_PIPES_RE, ESCAPED_PIPE),
     encodeCodePipes,
   );
 }
@@ -218,7 +219,7 @@ function toPipeTable(prefix: string, attrs: NfmAttrs, cols: NfmAttrs[], rows: Nf
 }
 
 /** 바로 뒤에 표가 와도 되는 줄 — 제목 · 콜아웃 머리 줄. 표가 이어 붙지 않는다(1.13.7 실측). */
-const TABLE_MAY_FOLLOW_RE = /^(?:#{1,6}\s|\[!)/;
+const TABLE_MAY_FOLLOW_RE = /^(?:#{1,6}\s|\[!(?!\[))/;
 
 /**
  * 표 앞에 끼울 빈 줄 — 앞 줄이 같은 인용의 글이면 그 인용의 빈 인용 줄(`>`)을, 맨 바깥이면 빈 줄을,
@@ -403,7 +404,8 @@ export function pipeTablesToNfmTables(content: string): string {
     const afterTable =
       previous?.prefix === head.prefix &&
       parts.slice(previous.end, i).every((p) => p.body.trim() === "");
-    const table = lines.slice(i, end);
+    const bodies = parts.slice(i, end).map((p) => cellImagesToLinks(p.body));
+    const table = bodies.map((body) => head.prefix + body);
     const source = table.join("\n");
     if (
       afterTable ||
@@ -411,12 +413,7 @@ export function pipeTablesToNfmTables(content: string): string {
       source.includes(ESCAPED_PIPE) ||
       source.includes(WIKILINK_PROTOCOL)
     ) {
-      out.push(
-        ...toNfmTable(
-          head.prefix,
-          parts.slice(i, end).map((p) => p.body),
-        ),
-      );
+      out.push(...toNfmTable(head.prefix, bodies));
     } else {
       out.push(...table);
     }

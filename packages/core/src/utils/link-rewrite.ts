@@ -1,3 +1,4 @@
+import { certainLinkTarget } from "./link-target.js";
 import { mapOutsideCodeFences, mapOutsideInlineCode } from "./md-regions.js";
 
 /**
@@ -6,8 +7,8 @@ import { mapOutsideCodeFences, mapOutsideInlineCode } from "./md-regions.js";
  * 동기화가 볼트의 파일을 옮기면(Notion 에서 옮긴 페이지 · 바꾼 제목) Obsidian 의 「링크 자동 갱신」 이 돌지 않는다 —
  * 플러그인도 `vault.rename` 으로 옮기고, CLI 는 Obsidian 밖이다. 그대로 두면 다른 노트의 `[[옛 이름]]` 이 끊긴다.
  *
- * 링크가 가리키는 파일은 Obsidian 처럼 푼다 — `[[이름]]` 은 볼트에서 그 이름인 파일(같은 이름이 여럿이면 링크를 쓴
- * 노트의 폴더에 있는 것, 그것도 없으면 모르는 것으로 보고 두지 않는다), `[[폴더/이름]]` 은 볼트 경로(아니면 그 경로로
+ * 링크가 가리키는 파일은 Obsidian 처럼 푼다 — `[[이름]]` 은 볼트에서 그 이름인 파일(같은 이름이 여럿이면
+ * {@link certainLinkTarget} — 정할 수 없으면 고치지 않는다), `[[폴더/이름]]` 은 볼트 경로(아니면 그 경로로
  * 끝나는 유일한 파일), `./` · `../` 로 시작하면 노트 기준. 확장자가 없으면 `.md` 다. 고친 링크는 원래 꼴을 따른다 — 이름
  * 꼴은 새 이름(볼트에 같은 이름이 또 있으면 경로), 경로 꼴은 새 경로, 상대 꼴은 새 상대 경로. `#제목` · `|별칭` 은 둔다.
  * 코드 펜스 · 인라인 코드 안은 고치지 않는다 — Obsidian 도 거기의 링크는 링크로 보지 않는다.
@@ -137,15 +138,12 @@ function resolveLinkpath(
   for (const candidate of candidates) {
     if (files.has(candidate)) return found(candidate, linkpath);
   }
-  // 이름 꼴 · 경로로 끝나는 꼴 — 그 이름으로 끝나는 파일이 하나면 그것, 여럿이면 노트 폴더의 것.
+  // 이름 꼴 · 경로로 끝나는 꼴 — 그 이름으로 끝나는 파일. 여럿이면 Obsidian 이 여는 것이다. 정할 수 없으면 고치지 않는다.
   for (const candidate of candidates) {
     const suffix = `/${candidate}`;
     const matches = byName(files, baseName(candidate)).filter((file) => file.endsWith(suffix));
-    if (matches.length === 1) return found(matches[0]!, linkpath);
-    if (matches.length > 1) {
-      const local = `${folderPrefix(folderOf(sourcePath))}${candidate}`;
-      return matches.includes(local) ? found(local, linkpath) : null;
-    }
+    const target = certainLinkTarget(matches, candidate, sourcePath);
+    if (target !== null) return found(target, linkpath);
   }
   return null;
 }

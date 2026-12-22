@@ -148,8 +148,26 @@ function stripQuoteMarks(line: string, depth: number): { marks: string; rest: st
   return { marks: line.slice(0, line.length - rest.length), rest };
 }
 
+/** 펜스 기호 — 이것이 없는 글에는 코드 펜스가 없다. */
+const FENCE_BAR_RE = /`{3}|~{3}/;
+/** 최근에 찾은 글 수 — 변환기 수십 개가 같은 글을 잇달아 묻는다. */
+const RECENT_FENCES_LIMIT = 4;
+const recentFences = new Map<string, readonly CodeFence[]>();
+
 /** 문서의 코드 펜스를 위에서부터 차례로 찾는다. */
-export function scanCodeFences(text: string): CodeFence[] {
+export function scanCodeFences(text: string): readonly CodeFence[] {
+  if (!FENCE_BAR_RE.test(text)) return [];
+  const known = recentFences.get(text);
+  if (known) return known;
+  const fences = findCodeFences(text);
+  if (recentFences.size >= RECENT_FENCES_LIMIT) {
+    recentFences.delete(recentFences.keys().next().value!);
+  }
+  recentFences.set(text, fences);
+  return fences;
+}
+
+function findCodeFences(text: string): CodeFence[] {
   const lines = text.split("\n");
   const fences: CodeFence[] = [];
 
@@ -231,41 +249,43 @@ export function scanCodeFences(text: string): CodeFence[] {
  * 뒤 코드가 치환된다(S-25). 닫히지 않은 펜스는 그 컨테이너가 끝날 때까지 코드다.
  */
 export function mapOutsideCodeFences(content: string, fn: SegmentMapper): string {
-  const lines = content.split("\n");
-  const inCode = codeLineMask(content);
+  const fences = scanCodeFences(content);
+  if (fences.length === 0) return fn(content, 0);
 
   const out: string[] = [];
-  let buffer: string[] = [];
-  let bufferStart = 0;
+  let line = 0;
   let pos = 0;
-
-  const flush = () => {
-    if (buffer.length > 0) {
-      out.push(fn(buffer.join("\n"), bufferStart));
-      buffer = [];
+  /** `to` 째 줄의 시작 위치 — 글이 끝나면 글 길이 + 1. */
+  const startOf = (to: number): number => {
+    let at = pos;
+    for (; line < to && at <= content.length; line++) {
+      const end = content.indexOf("\n", at);
+      at = (end === -1 ? content.length : end) + 1;
     }
+    return at;
   };
-
-  for (const [i, line] of lines.entries()) {
-    if (inCode[i]) {
-      flush();
-      out.push(line);
-    } else {
-      // 펜스가 끊기면 flush 되므로 버퍼는 항상 연속 구간 — 조각 내 offset 이 원문과 1:1.
-      if (buffer.length === 0) bufferStart = pos;
-      buffer.push(line);
-    }
-    pos += line.length + 1;
+  for (const fence of fences) {
+    const start = startOf(fence.open);
+    if (start > pos) out.push(fn(content.slice(pos, start - 1), pos));
+    pos = start;
+    const end = startOf(lastLineOf(fence) + 1);
+    out.push(content.slice(start, end - 1));
+    pos = end;
   }
-  flush();
+  if (pos <= content.length) out.push(fn(content.slice(pos), pos));
   return out.join("\n");
 }
 
+/** 펜스의 마지막 줄 — 닫는 줄, 닫히지 않았으면 마지막 코드 줄. */
+const lastLineOf = (fence: CodeFence): number => fence.close ?? fence.open + fence.code.length;
+
 /** 줄마다 코드 펜스(여는 줄 · 코드 · 닫는 줄)인가 — {@link scanCodeFences} 의 구간. */
 export function codeLineMask(content: string): boolean[] {
-  const inCode = new Array<boolean>(content.split("\n").length).fill(false);
+  let lines = 1;
+  for (let at = content.indexOf("\n"); at !== -1; at = content.indexOf("\n", at + 1)) lines++;
+  const inCode = new Array<boolean>(lines).fill(false);
   for (const fence of scanCodeFences(content)) {
-    const last = fence.close ?? fence.open + fence.code.length;
+    const last = lastLineOf(fence);
     for (let i = fence.open; i <= last; i++) inCode[i] = true;
   }
   return inCode;
@@ -273,6 +293,7 @@ export function codeLineMask(content: string): boolean[] {
 
 /** 목록 항목 줄 — 줄머리 세 칸까지(네 칸이면 들여쓴 코드다). */
 const TOP_LIST_ITEM_RE = new RegExp(String.raw`^ {0,3}${LIST_MARKER_SOURCE}(?:[\t ]|$)`);
+const EMPTY_QUOTE_LINE_RE = /^ {0,3}>[\t >]*$/;
 /** 들여쓴 코드의 폭 — CommonMark 는 네 칸(탭 하나)부터 코드로 읽는다. */
 const INDENTED_CODE_WIDTH = 4;
 
@@ -297,6 +318,8 @@ export function indentedCodeLineMask(content: string): boolean[] {
       continue;
     }
     const width = indentWidth(/^[\t ]*/.exec(line)![0]);
+    // 빈 인용 줄(`>`)은 인용의 문단을 끝낸다 — 뒤의 들여쓴 줄은 그 문단에 이어지지 않는다.
+    if (i > 0 && !inFence[i - 1] && EMPTY_QUOTE_LINE_RE.test(lines[i - 1]!)) afterBlank = true;
     if (inFence[i]) {
       inCode = false;
       if (width === 0) inList = false;
@@ -372,13 +395,25 @@ export function nextCodeSpan(content: string, from: number): readonly [number, n
     }
     let run = 1;
     while (content[i + run] === "`") run += 1;
-    const close = content.indexOf("`".repeat(run), i + run);
+    const close = closingBackticks(content, i + run, run);
     if (close !== -1 && !BLANK_LINE_RE.test(content.slice(i + run, close))) {
       return [i, close + run] as const;
     }
     i = content.indexOf("`", i + run);
   }
   return null;
+}
+
+/** 여는 쪽과 «같은 수» 의 이어진 백틱 — `` ` ``` ` `` 의 가운데 세 개는 닫지 않는다(CommonMark). */
+function closingBackticks(content: string, from: number, run: number): number {
+  let i = content.indexOf("`", from);
+  while (i !== -1) {
+    let end = i + 1;
+    while (content[end] === "`") end += 1;
+    if (end - i === run) return i;
+    i = content.indexOf("`", end);
+  }
+  return -1;
 }
 
 /** `i` 의 글자가 백슬래시로 escape 됐는가 — 앞의 백슬래시가 홀수 개. */

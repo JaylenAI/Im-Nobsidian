@@ -14,9 +14,13 @@ import { needsCodeBlockTexts, widenNestedCodeFences } from "../converter/nested-
 import { isNotionValidationError, pageRecordLimitOf, type NotionClient } from "../notion/client.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { compactNotionId } from "../utils/id.js";
+import { GuardedBodyWriter } from "./body-guard.js";
 import { getLogger } from "../utils/logger.js";
 
-type PageBodyClient = Pick<NotionClient, "replacePageMarkdown" | "getPageMarkdown">;
+type PageBodyClient = Pick<
+  NotionClient,
+  "replacePageMarkdown" | "getPageMarkdown" | "swapPageMarkdown"
+>;
 
 export interface ReplacePageBodyOptions {
   /**
@@ -30,6 +34,11 @@ export interface ReplacePageBodyOptions {
    * 자리 태그 가운데 지금 본문에 없는 블록의 것을 이 모양으로 바꿔 다시 보낸다(N6).
    */
   readonly unknownTagFallbacks?: ReadonlyMap<string, string>;
+  /**
+   * 주면 원격 본문이 이 지문일 때만 바꾼다({@link GuardedBodyWriter}) — 다르면 `RemoteBodyChangedError`. `null` 은
+   * 지문을 모른다는 말이다: 지금 읽은 본문을 기준으로 삼는다. 주지 않으면 견주지 않고 덮어쓴다.
+   */
+  readonly expectedFingerprint?: string | null;
 }
 
 /**
@@ -51,8 +60,14 @@ export async function replacePageBody(
   markdown: string,
   options: ReplacePageBodyOptions = {},
 ): Promise<PageMarkdownResponse> {
+  const guard =
+    options.expectedFingerprint === undefined
+      ? null
+      : new GuardedBodyWriter(client, pageId, options.expectedFingerprint);
+  const write = (body: string) =>
+    guard ? guard.write(body) : client.replacePageMarkdown(pageId, body);
   try {
-    return await client.replacePageMarkdown(pageId, markdown);
+    return await write(markdown);
   } catch (error) {
     if (!isNotionValidationError(error)) throw error;
     // 자식 · 자리 태그 탓이 아니다 — 그 큰 페이지를 다시 읽어도 보낼 수 없다.
@@ -63,7 +78,7 @@ export async function replacePageBody(
       );
     }
 
-    const remote = (await client.getPageMarkdown(pageId)).markdown;
+    const remote = (await (guard ? guard.current() : client.getPageMarkdown(pageId))).markdown;
     const sendable = options.unknownTagFallbacks
       ? replaceMissingUnknownTags(markdown, unknownTagKeys(remote), options.unknownTagFallbacks)
       : { nfm: markdown, replaced: 0 };
@@ -87,12 +102,12 @@ export async function replacePageBody(
 
     let written: PageMarkdownResponse;
     try {
-      written = await client.replacePageMarkdown(pageId, restored.markdown);
+      written = await write(restored.markdown);
       // 자식이 다른 컨테이너로 옮겨 가거나 차례가 바뀌면 Notion 이 그 자식을 품은 콜아웃 · 토글을 페이지
       // 맨 위에 두는 일이 있다 — 같은 본문을 한 번 더 보내면 제자리로 갔다(2026-10-04 실측, S-28). 어느
       // 이동이 어긋나는지 Notion 이 밝히지 않아, 자식의 배치가 바뀐 교체는 모두 한 번 더 보낸다.
       if (childLayout(remote).join("\n") !== childLayout(restored.markdown).join("\n")) {
-        written = await client.replacePageMarkdown(pageId, restored.markdown);
+        written = await write(restored.markdown);
       }
     } catch (retryError) {
       if (!isNotionValidationError(retryError)) throw retryError;

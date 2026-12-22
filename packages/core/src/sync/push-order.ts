@@ -1,4 +1,6 @@
+import { markdownNoteTargets } from "../converter/markdown-links.js";
 import type { LocalChange } from "../types/sync.js";
+import { linkNameKey, noteLinkPath, rankLinkTargets } from "../utils/link-target.js";
 
 /**
  * 새 노트를 «가리키는 대상부터» 만드는 차례(0.23).
@@ -21,22 +23,16 @@ export interface LinkOrder<T> {
 
 const WIKILINK = /\[\[([^\]\n]+?)\]\]/g;
 
-/** 노트 본문의 `[[…]]` · `![[…]]` 가 가리키는 이름 — 별칭 · 제목 · 블록 꼬리를 뗀다. */
+/** 노트 본문의 `[[…]]` · `![[…]]` · `[글](노트.md)` 가 가리키는 이름 — 별칭 · 제목 · 블록 꼬리를 뗀다. */
 export function wikilinkTargetsIn(markdown: string): string[] {
   const out: string[] = [];
-  for (const match of markdown.matchAll(WIKILINK)) {
-    const target = match[1]!.split("|")[0]!.split("#")[0]!.trim();
+  const wikilinks = [...markdown.matchAll(WIKILINK)].map((match) => match[1]!);
+  for (const text of [...wikilinks, ...markdownNoteTargets(markdown)]) {
+    const target = text.split("|")[0]!.split("#")[0]!.trim();
     if (target !== "") out.push(target);
   }
   return out;
 }
-
-const keyOf = (name: string): string =>
-  name
-    .replace(/\.md$/i, "")
-    .replace(/^\.?\//, "")
-    .normalize("NFC")
-    .toLowerCase();
 
 export function orderByLinkTargets<T extends Pick<LocalChange, "path" | "type">>(
   changes: readonly T[],
@@ -45,21 +41,19 @@ export function orderByLinkTargets<T extends Pick<LocalChange, "path" | "type">>
   const created = changes.filter((c) => c.type === "created" && /\.md$/i.test(c.path));
   if (created.length < 2) return { ordered: [...changes], waitsFor: new Map() };
 
-  // 이름 → 새 노트. 경로(확장자 뺌)와 파일 이름 둘 다로 찾는다. 같은 파일 이름이 여럿이면 이름으로는 고르지 않는다.
-  const byPath = new Map<string, string>();
-  const byName = new Map<string, string | null>();
+  // 이름 → 새 노트. 같은 이름이 여럿이면 Obsidian 이 여는 노트를 고른다.
+  const byName = new Map<string, string[]>();
   for (const { path } of created) {
-    byPath.set(keyOf(path), path);
-    const name = keyOf(path.split("/").pop()!);
-    byName.set(name, byName.has(name) ? null : path);
+    const key = linkNameKey(path);
+    byName.set(key, [...(byName.get(key) ?? []), path]);
   }
   const deps = new Map<string, string[]>();
   for (const { path } of created) {
     const targets = new Set<string>();
     for (const text of wikilinkTargetsIn(contentOf.get(path) ?? "")) {
-      const key = keyOf(text);
-      const hit = byPath.get(key) ?? byName.get(key) ?? null;
-      if (hit !== null && hit !== path) targets.add(hit);
+      const link = noteLinkPath(text);
+      const [hit] = rankLinkTargets(byName.get(linkNameKey(link)) ?? [], link, path);
+      if (hit !== undefined && hit !== path) targets.add(hit);
     }
     deps.set(path, [...targets]);
   }

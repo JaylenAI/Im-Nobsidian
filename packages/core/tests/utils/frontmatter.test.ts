@@ -297,6 +297,24 @@ describe("splitFrontmatter — Obsidian 과 같은 줄에서 여닫고, 키-값�
     }
   });
 
+  it("닫는 줄 뒤에 공백 · 탭이 남아도 닫는다(Obsidian 1.16) — 고쳐 쓸 때 그 줄은 그대로 둔다", () => {
+    for (const close of ["--- ", "---\t", "---  \r"]) {
+      const note = `---\na: 1\n${close}\n본문\n`;
+      expect(splitFrontmatter(note)).toEqual({
+        data: { a: 1 },
+        content: "본문\n",
+        hasFrontmatter: true,
+      });
+      expect(replaceFrontmatterLines(note, ["a: 2"])).toBe(`---\na: 2\n${close}\n본문\n`);
+    }
+  });
+
+  it("따옴표 없는 날짜를 적힌 글자로 읽는다 — UTC 로 바꾸거나 없는 날을 다른 날로 옮기지 않는다", () => {
+    const written = ["2026-07-14", "2026-07-14T09:30:00", "2026-07-14 09:30:00", "2026-02-31"];
+    const note = `---\n${written.map((value, i) => `k${i}: ${value}`).join("\n")}\n---\n`;
+    expect(Object.values(splitFrontmatter(note).data)).toEqual(written);
+  });
+
   it("날짜 하나만 있는 YAML 은 키-값이 아니다 · null 은 빈 frontmatter 다(gray-matter 와 같다)", () => {
     expect(splitFrontmatter("---\n2026-09-28\n---\n").hasFrontmatter).toBe(false);
     expect(splitFrontmatter("---\n~\n---\n본문")).toEqual({

@@ -76,6 +76,13 @@ export function clampCalloutIndent(content: string): string {
     }
 
     const depth = Math.floor(indentWidth(indent) / CODE_INDENT_WIDTH);
+    // 목록 안이면 깊이만큼 들인다 — Obsidian 은 두 칸으로 누른 줄을 바깥 항목 아래에 그린다(1.12.4 실측, P30).
+    if (depth > 1 && inListOnly(lines, kinds, i)) {
+      const lead = " ".repeat(CODE_INDENT_WIDTH * depth);
+      for (let j = i; j <= end; j++) out.push(lead + lines[j]!.slice(indent.length));
+      i = end;
+      continue;
+    }
     const head = lines[i]!.slice(indent.length);
     // 깊이 마커는 콜아웃 머리줄에만 싣는다. 평범한 인용 줄에 붙이면 본문 텍스트를
     // 오염시키고, push 에 그 마커를 떼어 낼 전용 변환기도 없다(실볼트 해당 5줄 —
@@ -91,6 +98,22 @@ export function clampCalloutIndent(content: string): string {
   return out.join("\n");
 }
 
+/** 이 줄을 품은 줄이 맨 바깥까지 모두 목록 항목인가 — 들여쓰기가 더 얕은 앞 줄을 차례로 거슬러 본다. */
+function inListOnly(lines: readonly string[], kinds: readonly string[], at: number): boolean {
+  let width = indentWidth(LEAD_RE.exec(lines[at]!)![0]);
+  for (let i = at - 1; i >= 0 && width > 0; i--) {
+    if (kinds[i] === "code" || lines[i]!.trim() === "") continue;
+    const own = indentWidth(LEAD_RE.exec(lines[i]!)![0]);
+    if (own >= width) continue;
+    if (!LIST_ITEM_RE.test(lines[i]!)) return false;
+    width = own;
+  }
+  return width === 0;
+}
+
+const LEAD_RE = /^[\t ]*/;
+const LIST_ITEM_RE = new RegExp(String.raw`^[\t ]*${LIST_MARKER_SOURCE}(?:[\t ]|$)`);
+
 /**
  * 콜아웃 **본문** 줄의 구조 들여쓰기도 같은 임계 아래로 누른다.
  *
@@ -101,7 +124,8 @@ export function clampCalloutIndent(content: string): string {
  *
  * 리스트 줄은 **제외**한다. 리스트는 상대 들여쓰기가 곧 중첩 깊이이고, CommonMark 가
  * 부모 항목의 content indent 기준으로 판정하므로 탭이어도 코드가 되지 않는다(실측 1,721건
- * 전부 정상 렌더). 여기서 눌러 버리면 멀쩡한 중첩 리스트가 평평해진다.
+ * 전부 정상 렌더). 여기서 눌러 버리면 멀쩡한 중첩 리스트가 평평해진다. 깊은 항목의 자식(탭 둘 이상)도 두고 —
+ * 누르면 바깥 항목의 자식이 된다(P30) — 목록 밖의 깊은 줄만 누른다.
  */
 const BODY_INDENT_RE = new RegExp(String.raw`^\t+(?![ \t]*${LIST_MARKER_SOURCE}(?:\s|$))`);
 
@@ -151,7 +175,8 @@ export function quoteCalloutBody(body: string): string {
         const run = inheritedQuoteRun(lines, i);
         return run ? `> ${run}` : ">";
       }
-      return `> ${kinds[i] === "prose" ? clampBodyIndent(line) : line}`;
+      const deep = line.startsWith("\t\t") && inListOnly(lines, kinds, i);
+      return `> ${kinds[i] === "prose" && !deep ? clampBodyIndent(line) : line}`;
     })
     .join("\n");
 }
@@ -174,15 +199,18 @@ export function restoreBodyIndent(body: string): string {
  *
  * 마커가 있으면 그 값이 정답이고, 없으면 "여백이 있다 = 한 단계"라는 pull 의 관례를
  * 그대로 되짚는다. 열 0 이면 깊이 0 — 컨테이너 태그도 열 0 에 남는다.
+ *
+ * 네 칸 넘게 들인 머리는 목록의 깊은 항목 아래다 — 들여쓰기를 그대로 쓴다(`literal`). Notion 은 앞 줄보다 깊은지만 본다.
  */
 export function readCalloutIndentDepth(
   indent: string,
   title: string,
-): { depth: number; title: string } {
+): { depth: number; title: string; literal?: string } {
   const match = CALLOUT_INDENT_MARKER_RE.exec(title);
   if (match) {
     return { depth: Number(match[1]), title: title.replace(CALLOUT_INDENT_MARKER_RE, "") };
   }
+  if (indentWidth(indent) >= CODE_INDENT_WIDTH) return { depth: 1, title, literal: indent };
   return { depth: indent === "" ? 0 : 1, title };
 }
 

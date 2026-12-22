@@ -1,5 +1,6 @@
 import {
   receiveLiteralBackslashes,
+  receiveLiteralChars,
   receiveLoneBackticks,
   sendLiteralBackslashes,
   sendWikilinkText,
@@ -59,17 +60,40 @@ import { sanitizeFileName } from "../utils/sanitize.js";
 import { formatWikilink } from "../utils/wikilink-title.js";
 import { markersToMentions, mentionsToMarkers } from "./mention.js";
 import { nfmTablesToPipeTables, pipeTablesToNfmTables } from "./table.js";
+import {
+  escapeWikilinksBeforeParen,
+  joinCodeSpanLines,
+  labelEmptyLinks,
+  linkedCaptionsToImages,
+  linkedImagesToCaptions,
+} from "./inline-forms.js";
+import { receiveLiteralMarks } from "./literal-marks.js";
+import { normalizeEscapes } from "./post-processors/escape-normalizer.js";
+import { maskCode, maskText, unmaskCode } from "./code-mask.js";
 import { breaksToEmptyBlocks, emptyBlocksToBreaks } from "./empty-block.js";
 import { separateLazyContinuations } from "./lazy-continuation.js";
-import { CALLOUT_HEAD_LINE_RE, TOGGLE_HEAD_SOURCE, pushContainerKind } from "./container-head.js";
+import {
+  CALLOUT_HEAD_LINE_RE,
+  TOGGLE_HEAD_SOURCE,
+  calloutKindOf,
+  pushContainerKind,
+} from "./container-head.js";
 import { bookmarkBlockId, bookmarkLabel } from "./bookmark.js";
 import { DEGRADE_LINK_SOURCE, degradeLink, embedVaultLink } from "./degrade-link.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { indentPlaceholdersToNextLine } from "./placeholder-indent.js";
 import { DEFAULT_CALLOUT_TYPE, calloutIconOf, calloutTypeOf } from "./callout-types.js";
 import { startsWithParagraph } from "./nfm-to-blocks.js";
-import { quotedCodeToChildren } from "./quote-code.js";
-import { joinQuoteLines, splitQuoteBlocks } from "./quote-lines.js";
+import { dropHardBreakBackslashes } from "./hard-break.js";
+import {
+  QUOTE_CALLOUT_ATTR,
+  QUOTE_KIND,
+  calloutsToQuotes,
+  foldQuotes,
+  quotesToCallouts,
+  splitQuoteBlocks,
+  unfoldQuotes,
+} from "./quote-blocks.js";
 import { calloutsToMeetingNotes, meetingNotesToCallouts } from "./meeting-notes.js";
 import { unescapeSafeLiteralDollars } from "./literal-dollar.js";
 import { unescapeAngleBrackets } from "./literal-angles.js";
@@ -119,12 +143,17 @@ export function notionEnhancedToObsidian(
   // 코드 속 ``` 줄이 있는 코드의 범위를 맨 먼저 정한다 — 경계 펜스의 탭 들여쓰기가 남아 있어야
   // 코드 줄과 가를 수 있다. 넓힌 펜스는 아래 변환이 모두 CommonMark 대로 읽는다(S-22).
   result = widenNestedCodeFences(result, options?.codeTexts);
+  // 빈 수식의 `` 두 쌍이 코드 하나로 읽히지 않게, 코드를 가리기 전에.
+  result = maskCode(emptyMathToText(result));
+  result = receiveLiteralMarks(result);
   // 토글 헤딩이 그다음 — 자식을 열 0 으로 내려야 아래 컨테이너 변환이 들여쓰기를
   // 재적용하지 않는다. NFM raw 형태에만 의존하므로 어떤 변환보다 앞서도 안전하다.
   result = convertToggleHeadings(result);
   result = convertSyncedBlockRef(result);
   // 회의록은 읽기 전용 콜아웃으로 — 아래 컨테이너 변환이 콜아웃으로 그린다(P29).
   result = meetingNotesToCallouts(result);
+  // 자식을 가진 인용은 콜아웃의 한 종류로 — 아래 컨테이너 변환을 함께 쓰고 끝에서 인용으로 되돌린다(ADR-073).
+  result = quotesToCallouts(result);
   // 잇단 인용 블록은 따로 된 인용으로, 한 인용 안의 `<br>` 은 `>` 줄로(P29).
   result = splitQuoteBlocks(result, QUOTE_AFTER_CONTAINER);
   result = markQuoteAfterContainer(result);
@@ -147,6 +176,7 @@ export function notionEnhancedToObsidian(
   result = unescapeNotionChars(result);
   result = unescapeAngleBrackets(result);
   result = unescapeBrackets(result);
+  result = linkedCaptionsToImages(result);
   result = receiveWikilinkText(result);
   result = receiveLiteralBackslashes(result);
   result = receiveLoneBackticks(result);
@@ -155,14 +185,15 @@ export function notionEnhancedToObsidian(
   result = ensureCalloutContinuity(result);
   result = separateAdjacentCallouts(result);
   result = separateLazyContinuations(result);
-  result = result.replace(QUOTE_AFTER_CONTAINER_LINE_RE, "");
+  result = result.replace(QUOTE_AFTER_CONTAINER_LINE_RE, (_m, prefix: string) => prefix.trimEnd());
   // 목록 안 코드의 코드 줄을 펜스 깊이로 — 탭 기준 들여쓰기로 부모 목록 항목을 가린다(S-24).
   result = alignNestedCodeBodies(result);
+  result = unfoldQuotes(result);
   // 들여쓰기 클램프가 가장 마지막 — 위 변환기들은 모두 탭 기준 구조 들여쓰기를 전제로
   // 경계를 판정한다. 먼저 누르면 그 판정이 어긋난다(callout-indent 주석 참조).
   result = clampCalloutIndent(result);
 
-  return result;
+  return unmaskCode(normalizeEscapes(result));
 }
 
 /**
@@ -195,14 +226,15 @@ function unescapeBrackets(content: string): string {
 
 export function obsidianToNotionEnhanced(obsidian: string): string {
   // 제목 아래로 내린 마커를 맨 먼저 제목 줄로 — 아래 변환은 제목 줄 끝의 마커만 안다.
-  let result = liftHeadingMarkers(stripLargeFileLinks(obsidian));
+  let result = liftHeadingMarkers(stripLargeFileLinks(maskCode(joinCodeSpanLines(obsidian))));
   // 회의록 콜아웃은 여는 태그로 — 안의 글은 API 로 쓸 수 없어 보내지 않는다(P29).
   result = calloutsToMeetingNotes(result);
 
-  // 일반 인용 안 코드를 인용의 자식으로 맨 먼저 꺼낸다 — 아래 변환이 모두 코드로 알아보게(S-23).
-  result = quotedCodeToChildren(result);
-  // 빈 줄 없이 이은 인용 줄은 인용 하나 — Notion 에는 `<br>` 로 줄을 나눈 블록 하나로 보낸다(P29).
-  result = joinQuoteLines(result);
+  // 줄 끝 `\` 줄바꿈 — 인용 줄을 `<br>` 로 잇기 전에(`\<br>` 은 글자 `<br>` 이 된다).
+  result = dropHardBreakBackslashes(result);
+  // Obsidian 인용 하나는 Notion 인용 하나 — 줄은 `<br>` 로 잇고, 목록 · 표 · 코드가 든 인용은 콜아웃의 한 종류로 두어
+  // 아래 콜아웃 변환을 함께 쓴다(ADR-073).
+  result = foldQuotes(result);
   // 빈 블록 · 표가 가장 먼저 — 콜아웃 안의 줄도 아직 `> ` 접두로 있어 볼트 모양 그대로 찾는다.
   // 바꾼 태그 줄은 아래 컨테이너 변환이 다른 본문 줄처럼 탭으로 들여쓴다.
   result = breaksToEmptyBlocks(result);
@@ -228,14 +260,17 @@ export function obsidianToNotionEnhanced(obsidian: string): string {
   // 토글 헤딩이 가장 마지막 — 본문이 위 변환을 모두 통과한 뒤에 탭 한 단계를 입혀야
   // 각 변환기가 열 0 기준으로 동작할 수 있다(pull 의 정확한 역순).
   result = restoreToggleHeadings(result);
+  result = calloutsToQuotes(result);
   // 자리표시자 들여쓰기는 그 뒤 — 모든 변환이 줄의 깊이를 정한 다음에 뒷줄과 견준다.
   result = indentPlaceholdersToNextLine(result);
   result = underscoreItalicsWithStar(result);
+  result = escapeWikilinksBeforeParen(result);
   result = escapeLinkTextBrackets(result);
+  result = linkedImagesToCaptions(labelEmptyLinks(result));
   // 글 `\` 는 맨 끝 — 위 변환이 만든 escape 쌍을 escape 로 알아보게.
   result = sendLiteralBackslashes(result);
 
-  return result;
+  return unmaskCode(result);
 }
 
 /**
@@ -430,7 +465,12 @@ function convertContainers(content: string): string {
     result = result.replace(
       INNERMOST_CALLOUT_RE,
       (_m, indent: string, attrs: string, body: string) =>
-        reindentLines(calloutBodyToObsidian(body, parseDesignAttrs(attrs)), indent),
+        reindentLines(
+          attrs === QUOTE_CALLOUT_ATTR
+            ? quoteBodyToObsidian(body)
+            : calloutBodyToObsidian(body, parseDesignAttrs(attrs)),
+          indent,
+        ),
     );
     result = result.replace(INNERMOST_COLUMNS_RE, (_m, indent: string, body: string) =>
       reindentLines(flattenColumns(body), indent),
@@ -473,6 +513,12 @@ function isStructuralFirstLine(lines: readonly string[]): boolean {
   return (
     COLUMN_MARKER_LINE_RE.test(first) || QUOTED_LINE_RE.test(first) || !startsWithParagraph(lines)
   );
+}
+
+/** 자식을 가진 인용 — 첫 문단을 제목으로 올리지 않는다. */
+function quoteBodyToObsidian(rawBody: string): string {
+  const body = dedentContainerBody(rawBody).replace(/^\n+|\n+$/g, "");
+  return `> [!${QUOTE_KIND}]\n${quoteCalloutBody(body)}`;
 }
 
 function calloutBodyToObsidian(body: string, style?: { icon?: string; color?: string }): string {
@@ -842,7 +888,7 @@ function convertTogglesToHtml(content: string): string {
     result = result.replace(
       calloutToggleRe,
       (_match, indent: string, rawTitle: string, body: string, offset: number, whole: string) => {
-        const { depth, title } = readCalloutIndentDepth(indent, rawTitle);
+        const { depth, title, literal } = readCalloutIndentDepth(indent, rawTitle);
         // 색상 토글 마커 → <details color> 속성으로 재조립(ADR-008)
         const colorMatch = TOGGLE_COLOR_MARKER_RE.exec(title);
         const cleanTitle = colorMatch ? title.replace(TOGGLE_COLOR_MARKER_RE, "") : title;
@@ -861,7 +907,7 @@ function convertTogglesToHtml(content: string): string {
         ).trim();
         const html = `<details${attrs}>\n<summary>${cleanTitle.trim()}</summary>\n\n${bodyText}\n\n</details>`;
         const above = lastTextLine(whole.slice(0, offset).split("\n"));
-        return applyCalloutIndent(html, depth, containerDepthUnit(depth, above));
+        return applyCalloutIndent(html, depth, literal ?? containerDepthUnit(depth, above));
       },
     );
   }
@@ -958,7 +1004,7 @@ function convertObsidianCallouts(content: string): string {
     // 콜아웃으로 오변환하지 않는다.
     const headerMatch =
       pushContainerKind(lines[i]!) === "callout" ? CALLOUT_HEAD_LINE_RE.exec(lines[i]!) : null;
-    const type = headerMatch?.[2]?.toLowerCase();
+    const type = calloutKindOf(headerMatch?.[2]);
     if (headerMatch) {
       const indentRead = readCalloutIndentDepth(headerMatch[1]!, headerMatch[4]!);
       const depth = indentRead.depth;
@@ -987,7 +1033,10 @@ function convertObsidianCallouts(content: string): string {
         convertTogglesToHtml(restoreBodyIndent(bodyLines.join("\n"))),
       );
 
-      const attrs = `${style.icon ? ` icon="${style.icon}"` : ""}${style.color ? ` color="${style.color}"` : ""}`;
+      const attrs =
+        type === QUOTE_KIND
+          ? QUOTE_CALLOUT_ATTR
+          : `${style.icon ? ` icon="${style.icon}"` : ""}${style.color ? ` color="${style.color}"` : ""}`;
       const block: string[] = [`<callout${attrs}>`];
       const cleanTitle = title.trim();
       if (cleanTitle) block.push(`\t${cleanTitle}`);
@@ -995,7 +1044,7 @@ function convertObsidianCallouts(content: string): string {
         block.push(...indentContainerBody(innerConverted).split("\n"));
       }
       block.push("</callout>");
-      const unit = containerDepthUnit(depth, lastTextLine(result));
+      const unit = indentRead.literal ?? containerDepthUnit(depth, lastTextLine(result));
       result.push(...applyCalloutIndent(block.join("\n"), depth, unit).split("\n"));
     } else {
       result.push(lines[i]!);
@@ -1066,7 +1115,7 @@ function convertBlockColorAttrs(content: string): string {
 // NFM 973~975행: `\t</details>` 바로 다음 줄이 `\t<details>`) — 두 토글이 한 blockquote 로
 // 융합돼 둘째 토글의 머리줄이 첫째의 본문 텍스트가 되고, push 왕복에서 `<details>` 가
 // 8개 → 7개로 줄었다. 이 함수는 클램프 이전 단계라 탭 형태를 그대로 다뤄야 한다.
-const CALLOUT_HEAD_RE = /^([\t ]*)((?:> )*)> \[!\w+\][-+]?/;
+const CALLOUT_HEAD_RE = /^([\t ]*)((?:> )*)> \[![^\][\n]+\][-+]?/;
 
 function separateAdjacentCallouts(content: string): string {
   const lines = content.split("\n");
@@ -1086,6 +1135,9 @@ function separateAdjacentCallouts(content: string): string {
 }
 
 const NOTION_INLINE_MATH_RE = /\$`([^`]+)`\$/g;
+/** 블록 수식의 `$$` 줄 — 그룹 1 = 인용 · 들여쓰기 접두. */
+const MATH_FENCE_LINE_RE = /^((?:[\t ]*>)*[\t ]*)\$\$[\t ]*$/;
+const NFM_CELL_LINE_RE = /^[\t ]*<td[\s>]/;
 const NOTION_BLOCK_MATH_RE = /\$\$\n```\n([\s\S]*?)\n```\n\$\$/g;
 /** 빈 인라인 수식 — Notion 이 글의 `$$` 를 이렇게 읽었다(옛 push · Notion 에서 친 `$$`). */
 const NOTION_EMPTY_MATH_RE = /\$``\$/g;
@@ -1106,16 +1158,48 @@ function convertNotionMath(content: string): string {
   const result = content.replace(NOTION_BLOCK_MATH_RE, (_match, eq: string) => {
     return `$$\n${eq.trim()}\n$$`;
   });
-  const literal = mapOutsideCodeFences(result, (segment) =>
-    segment.replace(NOTION_EMPTY_MATH_RE, () => "\\$\\$"),
-  );
   return unescapeSafeLiteralDollars(
-    literal.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${eq}$`),
+    maskBlockMath(result.split("\n")).map(inlineMathToObsidian).join("\n"),
+  );
+}
+
+/** `$$` 줄 사이의 식 — 인용 · 들여쓰기 접두는 그대로 둔다. 닫는 줄이 없으면 수식이 아니다. */
+function maskBlockMath(lines: readonly string[]): string[] {
+  const out = [...lines];
+  let open: { at: number; prefix: string } | null = null;
+  for (const [i, line] of lines.entries()) {
+    const fence = MATH_FENCE_LINE_RE.exec(line);
+    if (!fence) continue;
+    if (open === null) {
+      open = { at: i, prefix: fence[1]! };
+      continue;
+    }
+    for (let k = open.at + 1; k < i; k++) {
+      // 인용 속 빈 줄은 `>` 뒤의 공백이 없다.
+      const prefix = [open.prefix, open.prefix.trimEnd()].find((p) => lines[k]!.startsWith(p));
+      if (prefix === undefined) continue;
+      out[k] = prefix + maskText(lines[k]!.slice(prefix.length), "|");
+    }
+    open = null;
+  }
+  return out;
+}
+
+/** 식의 기호는 코드처럼 끝까지 가린다 — 가리지 않으면 `\|`(노름)이 `|` 로, `\:`(간격)이 `:` 로 풀린다. */
+function inlineMathToObsidian(line: string): string {
+  // 표 칸의 `|` 는 표 변환이 escape 해야 한다.
+  const mask = NFM_CELL_LINE_RE.test(line) ? maskText : (eq: string) => maskText(eq, "|");
+  return line.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${mask(eq)}$`);
+}
+
+function emptyMathToText(content: string): string {
+  return mapOutsideCodeFences(content, (segment) =>
+    segment.replace(NOTION_EMPTY_MATH_RE, () => "\\$\\$"),
   );
 }
 
 function unescapeNotionChars(content: string): string {
-  return content.replace(/\\~/g, "~").replace(/\\\^/g, "^");
+  return receiveLiteralChars(content, "~^");
 }
 
 // ─── Push 방향: 보존 마커 → Enhanced MD 복원 ───
@@ -1131,20 +1215,19 @@ function restoreMediaTags(content: string): string {
 
   // pull 은 캡션 없는 미디어에 타입명 플레이스홀더(`[🎬 video](src)`)를 붙인다.
   // 그대로 복원하면 Notion 에 "video" 캡션이 실제로 생기는 단방향 drift — 빈 캡션으로 환원.
-  const restore = (tag: string) => (_match: string, caption: string, src: string) => {
-    const cap = caption.trim() === tag ? "" : caption;
-    return `<${tag} src="${src}">${cap}</${tag}>`;
-  };
+  // 자리 이름은 태그 이름과 같다 — HTML 블록만 태그가 `embed` 다.
+  const restore =
+    (tag: string, placeholder: string = tag) =>
+    (_match: string, lead: string, caption: string, src: string) => {
+      const cap = caption.trim() === placeholder ? "" : caption;
+      return `${lead}<${tag} src="${src}">${cap}</${tag}>`;
+    };
 
   result = result.replace(OBSIDIAN_MEDIA_AUDIO_RE, restore("audio"));
   result = result.replace(OBSIDIAN_MEDIA_VIDEO_RE, restore("video"));
   result = result.replace(OBSIDIAN_MEDIA_PDF_RE, restore("pdf"));
   result = result.replace(OBSIDIAN_MEDIA_FILE_RE, restore("file"));
-  // HTML 블록 — 자리 이름은 `html` 이다(태그 이름 `embed` 와 다르다).
-  result = result.replace(OBSIDIAN_MEDIA_HTML_RE, (_match, caption: string, src: string) => {
-    const cap = caption.trim() === "html" ? "" : caption;
-    return `<embed src="${src}">${cap}</embed>`;
-  });
+  result = result.replace(OBSIDIAN_MEDIA_HTML_RE, restore("embed", "html"));
 
   return result;
 }
@@ -1407,7 +1490,12 @@ function reassembleColumns(content: string): string {
   return result;
 }
 
+/** 표 줄의 `\\|` 를 잠시 바꿔 두는 글자 — 노트에 없는 사용자 영역 글자다. */
+const TABLE_PIPE = "\uE001";
+
+/** 표 밖의 글 `\\|` 를 `|` 로 — 표 안의 `\\|` 는 칸의 글자라 둔다. */
 function unescapePipes(content: string): string {
+  if (!content.includes("\\|")) return content;
   const lines = content.split("\n");
   const result: string[] = [];
   let inTable = false;
@@ -1417,21 +1505,16 @@ function unescapePipes(content: string): string {
     // (`> | a | b |`)가 표로 인식되지 않고, 그 순간 셀 안 이스케이프가 풀려 파이프가
     // 열 경계로 되살아나 표가 깨진다(CONTAINER_PREFIX_SOURCE 주석 참조).
     const trimmed = splitContainerPrefix(line).body.trim();
-    if (/^\|.*\|$/.test(trimmed) || /^\|[\s-|]+\|$/.test(trimmed)) {
-      inTable = true;
-      result.push(line);
-      continue;
-    }
-    if (!trimmed.startsWith("|")) inTable = false;
-    result.push(inTable ? line : line.replace(/\\\|/g, "|"));
+    if (trimmed.startsWith("|")) inTable ||= trimmed.endsWith("|");
+    else inTable = false;
+    result.push(inTable ? line.replace(/\\\|/g, TABLE_PIPE) : line);
   }
-
-  return result.join("\n");
+  return receiveLiteralChars(result.join("\n"), "|").replaceAll(TABLE_PIPE, "\\|");
 }
 
 /** 콜아웃 · 토글 바로 뒤의 인용을 가르는 자리 — 변환이 끝나면 빈 줄이 된다. */
 const QUOTE_AFTER_CONTAINER = "\uE00B";
-const QUOTE_AFTER_CONTAINER_LINE_RE = new RegExp(`^[\\t ]*${QUOTE_AFTER_CONTAINER}$`, "gm");
+const QUOTE_AFTER_CONTAINER_LINE_RE = new RegExp(`^([\\t >]*)${QUOTE_AFTER_CONTAINER}$`, "gm");
 
 /**
  * 콜아웃 · 토글 바로 다음 줄이 같은 깊이의 인용(`> `)이면 그 사이에 자리 줄을 둔다. Notion v1 은 블록을 빈 줄 없이 잇는다 —
@@ -1470,7 +1553,7 @@ function ensureCalloutContinuity(content: string): string {
       const prev = result[result.length - 1] ?? "";
       const next = lines[i + 1] ?? "";
       const joinable = (s: string): boolean => /^>/.test(s) && !MEDIA_PLACEHOLDER_LINE_RE.test(s);
-      if (joinable(prev) && joinable(next) && !/^> \[!/.test(next)) {
+      if (joinable(prev) && joinable(next) && !/^> \[!(?!\[)/.test(next)) {
         result.push(">");
         continue;
       }

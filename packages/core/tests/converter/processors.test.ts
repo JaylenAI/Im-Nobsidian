@@ -203,6 +203,32 @@ describe("EmbedResolver", () => {
     expect(result.metadata.images![0]!.isExternal).toBe(false);
   });
 
+  it("표 칸의 첨부는 글자 그대로 둔다 — 떼어 내면 표가 그 행에서 갈린다 (ADR-074)", () => {
+    const content = "| a | b |\n| --- | --- |\n| ![[photo.png]] | 글 |\n| 나 | 다 |";
+    const result = processor.process({ content, metadata: {}, context: pushContext });
+    expect(result.content).toBe(content);
+    expect(result.metadata.images ?? []).toEqual([]);
+  });
+
+  it("링크로 감싼 첨부는 첨부와 그 뒤의 링크로 — 표 칸이면 그대로 (ADR-074)", () => {
+    const run = (content: string) =>
+      processor.process({ content, metadata: {}, context: pushContext }).content;
+    const sent = run("[![[a.png]]](https://example.com/x)");
+    expect(sent).toMatch(
+      /^> 📎 a\.png [^\n]*\n+\[https:\/\/example\.com\/x\]\(https:\/\/example\.com\/x\)$/,
+    );
+    const cell = "| [![[a.png]]](https://example.com/x) |";
+    expect(run(cell)).toBe(cell);
+  });
+
+  it("유튜브 미리보기 그림은 동영상이 아니다 (ADR-074)", () => {
+    const content =
+      "[![보기](https://img.youtube.com/vi/abc/0.jpg)](https://www.youtube.com/watch?v=abc)";
+    expect(processor.process({ content, metadata: {}, context: pushContext }).content).toBe(
+      content,
+    );
+  });
+
   it("![[note.md]] → 원문 그대로 (의사 프로토콜은 Notion 이 버린다)", () => {
     const result = processor.process({
       content: "Embed: ![[other-note.md]]",

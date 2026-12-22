@@ -166,6 +166,41 @@ describe("push — 벽시계 시각에 시간대 오프셋을 붙이고, 짝 키
   });
 });
 
+describe("노트에 적힌 날짜 — 적힌 글자 그대로 보낸다 (ADR-069)", () => {
+  const send = (written: string) => {
+    const { data } = splitFrontmatter(`---\n마감: ${written}\n---\n`);
+    const mapper = seoulMapper();
+    mapper.loadSchema({ 마감: { id: "d", type: "date" } } as never);
+    return mapper.toNotionPropertyChanges({ changed: data, cleared: [] }, null);
+  };
+
+  it.each([
+    ["2026-08-20", "2026-08-20"],
+    ["2026-08-20T21:41", "2026-08-20T21:41:00+09:00"],
+    ["2026-08-20T21:41:00", "2026-08-20T21:41:00+09:00"],
+    ["2026-08-20 21:41", "2026-08-20T21:41:00+09:00"],
+    ["2026-08-20 21:41:30", "2026-08-20T21:41:30+09:00"],
+    ["2026-08-20T21:41:00-05:00", "2026-08-20T21:41:00-05:00"],
+  ])("%s → %s", (written, start) => {
+    expect(send(written).properties.마감).toEqual({ date: { start, end: null } });
+  });
+
+  it.each(["2026-02-31", "2026-13-01", "2026-02-31 10:00", "2026-08-20 25:00", "2026-8-2"])(
+    "%s 는 다른 날로 바꾸지 않고, 보내지 않은 것으로 알린다",
+    (written) => {
+      expect(send(written)).toMatchObject({ properties: {}, skipped: ["마감"] });
+    },
+  );
+
+  it("공백으로 이은 시각은 Notion 이 돌려준 같은 시각과 같은 값이다", () => {
+    const mapper = seoulMapper();
+    mapper.loadSchema({ 마감: { id: "d", type: "date" } } as never);
+    expect(mapper.writableValues({ 마감: "2026-08-20 21:41" })).toEqual(
+      mapper.writableValues({ 마감: "2026-08-20T12:41:00.000+00:00" }),
+    );
+  });
+});
+
 describe("writableValues — 예전 모양과 새 모양을 같은 순간이면 같게 본다 (F-08)", () => {
   const schema = { 마감: "date", 기간: "date", 메모: "rich_text", 생성: "created_time" };
 
@@ -267,9 +302,9 @@ describe("outdatedDateKeys — 예전 버전이 적은 날짜 모양이 남은 �
     expect(seoulMapper().outdatedDateKeys(written, remote)).toEqual(["마감", "생성일"]);
   });
 
-  it("YAML 이 날짜로 읽은 예전 시각(Date)도 예전 모양이다", () => {
+  it("노트에서 읽은 예전 시각도 예전 모양이다", () => {
     const { data } = splitFrontmatter("---\n생성일: 2026-10-04T14:44:00.000Z\n---\n");
-    expect(data.생성일).toBeInstanceOf(Date);
+    expect(data.생성일).toBe("2026-10-04T14:44:00.000Z");
     const written = { ...freshlyWritten(), 생성일: data.생성일 };
     expect(seoulMapper().outdatedDateKeys(written, remote)).toEqual(["생성일"]);
   });

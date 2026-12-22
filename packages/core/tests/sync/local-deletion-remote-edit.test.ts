@@ -96,12 +96,13 @@ describe("F-f 로컬에서 지운 노트의 pull 하지 않은 Notion 편집", (
   it("Notion 에서 고친 페이지는 지우지 않고 이유를 남긴다 — 이어지는 pull 이 되살려 받는다", async () => {
     const orchestrator = build();
     const pageId = await syncedNote(orchestrator);
+    db.setNotionBodyFingerprint(db.getByPath("Note.md")!.id, null);
     remoteEditThenLocalDelete(pageId);
 
     const push = await orchestrator.push();
 
     expect(push).toMatchObject({ deleted: 0 });
-    // push 로 만든 페이지는 본문 지문이 없다 — 사람이 고친 것은 알지만 본문까지는 가르지 못한다(N-05).
+    // 본문 지문이 없는 페이지다(한꺼번에 만든 페이지 · 예전 판이 만든 페이지) — 사람이 고친 것은 알지만 본문까지는 가르지 못한다(N-05).
     expect(push.failed).toEqual([
       {
         path: "Note.md",

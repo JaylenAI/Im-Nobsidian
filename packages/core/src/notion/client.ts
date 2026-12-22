@@ -75,12 +75,22 @@ export function isNotionAccessDenied(error: unknown): boolean {
 /**
  * 페이지가 휴지통에 있는가. `archived` 는 API 2026-03-11 에서 빠지고 `in_trash` 만 남는다 — 지금 버전(2025-09-03)은
  * 둘 다 준다. 휴지통 판정을 이 함수 한 곳에 두어 버전을 올릴 때 여기만 고치게 한다.
+ *
+ * `in_trash` 가 있으면 그것만 본다 — 보관({@link isArchived})한 페이지를 `archived` 로 휴지통에 든 것으로 읽어 노트를 지우지 않게.
  */
 export function isTrashedOrArchived(page: {
   readonly in_trash?: boolean;
   readonly archived?: boolean;
 }): boolean {
-  return page.in_trash === true || page.archived === true;
+  return (page.in_trash ?? page.archived) === true;
+}
+
+/**
+ * 페이지를 보관했는가(`is_archived`) — 휴지통(`in_trash`)과 다르다. 보관한 페이지는 그대로 읽히지만 Notion 의 보기에서
+ * 빠지고, 조회는 말하지 않으면 주지 않는다(2026-12-22 문서 «Archived pages»).
+ */
+export function isArchived(page: object): boolean {
+  return (page as { readonly is_archived?: unknown }).is_archived === true;
 }
 
 /**
@@ -162,6 +172,15 @@ export class DiscoveryTooLargeError extends Error {
 }
 
 /**
+ * 옛 글과 새 글을 함께 싣는 요청의 크기 한도 — Notion 은 요청이 500KB 안팎을 넘으면 413 으로 거절한다(2026-12-22
+ * 실측: 합쳐 428KB 는 받고 514KB 는 거절).
+ */
+const SWAP_MAX_BYTES = 440_000;
+
+/** 옛 글이 본문에 없거나 여럿이라 치환하지 않았다는 거절. */
+const SWAP_MISMATCH_RE = /^(?:No|Multiple) matches found\b/i;
+
+/**
  * 두 번 적용되면 결과가 달라지는 쓰기 — 모호한 실패(타임아웃 · 5xx)에서 다시 보내지 않는다.
  * 판정 기준은 {@link NotionClient} 의 `withRateLimit` 주석에 있다.
  */
@@ -171,6 +190,15 @@ const CREATES_BLOCKS = { idempotent: false, createsBlocks: true } as const;
 
 /** data source 조회 — 창 예산에 더해 조회끼리의 간격을 지킨다. */
 const DATA_SOURCE_QUERY = { dataSourceQuery: true } as const;
+
+/** 읽은 페이지 본문 — `markdown` 은 이 도구 안에서 쓰는 판(v1)의 글이다. */
+export type PageMarkdown = PageMarkdownResponse & {
+  /**
+   * Notion 이 돌려준 원문(v2) 전체 — {@link NotionClient.swapPageMarkdown} 이 «옛 글» 로 밝힌다. 잘렸거나 읽지 못한
+   * 블록이 있으면 없다.
+   */
+  readonly raw?: string;
+};
 
 /** {@link NotionClient.searchRecentPages} 의 한 줄. */
 export interface RecentPage {
@@ -675,12 +703,16 @@ export class NotionClient {
   }
 
   /**
-   * 페이지의 아이콘 · 커버만 바꾼다 — `null` 은 지운다. 값은 `notion/decoration-values.ts` 가 만든 객체다.
+   * 페이지의 아이콘 · 커버 · 보관만 바꾼다 — `null` 은 지운다. 값은 `notion/decoration-values.ts` 가 만든 객체다.
    * 모르는 아이콘 이름 · 색이면 Notion 이 `validation_error` 로 거절하고 아무것도 바꾸지 않는다.
    */
   async updatePageDecorations(
     pageId: string,
-    decorations: { readonly icon?: unknown; readonly cover?: unknown },
+    decorations: {
+      readonly icon?: unknown;
+      readonly cover?: unknown;
+      readonly is_archived?: unknown;
+    },
   ): Promise<PageObjectResponse> {
     return this.withRateLimit(
       () =>
@@ -707,9 +739,10 @@ export class NotionClient {
    * {@link completeTruncatedMarkdown}). 돌려준 `unknown_block_ids` 는 권한이 닿지 않아 끝내
    * 읽지 못한 블록이고, 그 자리는 원래 블록을 지키는 태그로 남아 있다.
    */
-  async getPageMarkdown(pageId: string): Promise<PageMarkdownResponse> {
+  async getPageMarkdown(pageId: string): Promise<PageMarkdown> {
+    const first = await this.retrieveMarkdown(pageId);
     const { response, refetched } = await completeTruncatedMarkdown(
-      await this.retrieveMarkdown(pageId),
+      first,
       (blockId) => this.retrieveMarkdown(blockId),
       { maxFetches: this.markdownCompletionMaxBlocks, isNotFound: isNotionObjectNotFound },
     );
@@ -722,17 +755,20 @@ export class NotionClient {
           (left > 0 ? ` — 권한이 없어 ${left}개는 자리표시로 남김` : ""),
       );
     }
-    return response;
+    // 채워 넣은 본문은 Notion 이 돌려준 한 덩어리가 아니다 — 옛 글로 밝힐 수 없다.
+    const { raw, ...rest } = response as PageMarkdown;
+    const whole = raw && !first.truncated && (first.unknown_block_ids ?? []).length === 0;
+    return whole ? { ...rest, raw } : rest;
   }
 
-  private async retrieveMarkdown(id: string): Promise<PageMarkdownResponse> {
+  private async retrieveMarkdown(id: string): Promise<PageMarkdown> {
     if (this.markdownVersion === "v1") {
       return this.withRateLimit(() => this.client.pages.retrieveMarkdown({ page_id: id }));
     }
     const response = await this.withRateLimit(() =>
       this.client.pages.retrieveMarkdown({ page_id: id, markdown_version: "v2" }),
     );
-    return this.fromV2(response, id);
+    return { ...this.fromV2(response, id), raw: response.markdown };
   }
 
   /** v2 응답 → v1 글. 북마크의 주소 · 캡션은 {@link v2Bookmarks} 에 둔다. */
@@ -788,6 +824,46 @@ export class NotionClient {
       }),
     );
     return body.markdown_version ? this.fromV2(response, pageId) : response;
+  }
+
+  /**
+   * 본문이 `raw`({@link PageMarkdown.raw}) 그대로일 때만 통째로 바꾼다 — 견주기와 쓰기를 Notion 이 한 번에 한다.
+   *
+   * `raw` 를 «옛 글» 로 밝힌 부분 치환이다. 본문이 바뀌어 옛 글을 찾지 못하면 Notion 은 거절하고 아무것도 쓰지 않는다.
+   * 전체를 치환해도 바뀌지 않은 블록의 id 는 남는다(2026-12-22 실측). 옛 글까지 실어 요청이 크기 한도를 넘을 페이지는
+   * 견주지 않고 {@link replacePageMarkdown} 으로 바꾼다.
+   *
+   * @returns 바꾼 뒤의 본문. 본문이 `raw` 와 달라 쓰지 않았으면 null.
+   */
+  async swapPageMarkdown(
+    pageId: string,
+    raw: string,
+    markdown: string,
+  ): Promise<PageMarkdownResponse | null> {
+    await this.learnBookmarks(pageId, markdown);
+    const update = { old_str: raw, new_str: this.toV2(markdown) };
+    if (new TextEncoder().encode(JSON.stringify(update)).length > SWAP_MAX_BYTES) {
+      return this.replacePageMarkdown(pageId, markdown);
+    }
+    try {
+      // 모호한 실패를 여기서 다시 보내면, 이미 쓴 본문과 견주어 «바뀌었다» 고 답한다 — 부르는 쪽이 가른다.
+      const response = await this.withRateLimit(
+        () =>
+          this.client.pages.updateMarkdown({
+            page_id: pageId,
+            type: "update_content",
+            markdown_version: "v2",
+            update_content: { content_updates: [update], allow_deleting_content: false },
+          }),
+        NOT_IDEMPOTENT,
+      );
+      return this.fromV2(response, pageId);
+    } catch (error) {
+      if (isNotionValidationError(error) && SWAP_MISMATCH_RE.test((error as Error).message)) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async updatePageMarkdownPartial(
@@ -1153,6 +1229,9 @@ export class NotionClient {
           page_size: options?.pageSize ?? this.defaultPageSize,
           filter: options?.filter as never,
           sorts: options?.sorts as never,
+          // 말하지 않으면 보관한 행을 빼고 준다 — 새 볼트가 그 행을 받지 못하고, 받아 둔 행은 DB 에서 사라진 것으로
+          // 보인다. 휴지통의 행은 여전히 빠진다(2026-12-22 실측 — 두 판 모두 받는다).
+          archive_status: "all",
         }),
       DATA_SOURCE_QUERY,
     );
@@ -2596,7 +2675,7 @@ function isExplicitRejection(error: unknown): boolean {
  * 서버가 처리 도중 넘어졌다(5xx). Notion 문서도 503 을 "60초 안에 응답하지 못함" 으로
  * 적는다. 두 번 적용해도 결과가 같은 요청만 다시 보낸다.
  */
-function isAmbiguousFailure(error: unknown): boolean {
+export function isAmbiguousFailure(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const code = (error as { code?: unknown }).code;
   if (code === "notionhq_client_request_timeout" || code === "ECONNRESET" || code === "ETIMEDOUT") {

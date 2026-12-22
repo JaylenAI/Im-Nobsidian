@@ -1,6 +1,6 @@
 {
   "name": "@im-nobsidian/core",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Core sync engine for Obsidian ↔ Notion bidirectional synchronization",
   "author": "hanseungheon",
   "type": "module",
@@ -25,17 +25,19 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@notionhq/client": "^5.34.0",
+    "@notionhq/client": "^5.35.2",
     "@tryfabric/martian": "^1.2.0",
     "async-sema": "^3.1.0",
     "better-sqlite3": "^12.11.1",
     "chokidar": "^5.0.0",
     "diff": "^9.0.0",
     "gray-matter": "^4.0.0",
+    "js-yaml": "^3.14.2",
     "zod": "^3.23.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",
+    "@types/js-yaml": "^3.12.10",
     "fast-check": "^4.11.0",
     "tsup": "^8.0.0",
     "typescript": "^5.6.0"

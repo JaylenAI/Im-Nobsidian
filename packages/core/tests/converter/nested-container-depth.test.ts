@@ -34,7 +34,8 @@ describe("깊이 마커로 되살린 컨테이너의 들여쓰기 단위", () =>
     const vault = pull(
       '1. 가\n\t- [ ] 할\n\t\t<callout icon="💡">\n\t\t\t둘\n\t\t</callout>\n\t- [ ] 끝\n',
     );
-    expect(vault).toContain("callout-indent:2");
+    // 목록 안에서는 네 칸씩 들인다 — 두 칸으로 누르고 마커를 달면 Obsidian 이 바깥 항목 아래에 그린다(ADR-073).
+    expect(vault).toContain("\n        > [!tip] 둘\n");
     expect(opens(push(vault))).toEqual(["        "]);
   });
 

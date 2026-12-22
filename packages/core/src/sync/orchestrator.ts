@@ -45,7 +45,7 @@ import { inAnyPathScope } from "../utils/path-scope.js";
 import { runPool, type AbortLike } from "../utils/pool.js";
 import { computeHash } from "../utils/hash.js";
 import { withDeadline } from "../utils/deadline.js";
-import { compactNotionId, notionIdsEqual } from "../utils/id.js";
+import { compactNotionId, normalizeNotionId, notionIdsEqual } from "../utils/id.js";
 import { wikilinkTitleFromPath } from "../utils/wikilink-title.js";
 import type { VaultFS } from "./vault-fs.js";
 import { ConnectionBoundaryError, ConnectionScopeError } from "./connection-folders.js";
@@ -85,12 +85,19 @@ import { ConflictWorkflow } from "./conflict-workflow.js";
 import { PagePusher } from "./page-pusher.js";
 import { PagePuller } from "./page-puller.js";
 import type { PreserveMarker } from "../types/convert.js";
-import { NotionMetaStore, type MetaLayout } from "./notion-meta-store.js";
+import { ownFileName } from "./note-title.js";
+import { snapshotFrontmatter } from "../utils/frontmatter.js";
+import { PulledLinks } from "./pulled-links.js";
+import { VaultTitles } from "./vault-titles.js";
+import { NotionMetaStore, type MetaPlace } from "./notion-meta-store.js";
 import type { ChildTag } from "../converter/child-tags.js";
 import type { SyncRecord } from "../types/sync.js";
 import { freshPullForm } from "../converter/sent-form.js";
 import { resolveNotionLinks } from "./notion-link-pass.js";
 import { notesWithResolvableWikilinks } from "./push-link-pass.js";
+import { LocalForms } from "./local-forms.js";
+import { resolveNotionIdWikilinks } from "../converter/notion-id-links.js";
+import { NoteLinks } from "./note-links.js";
 import { orderByLinkTargets } from "./push-order.js";
 import { PullPlanner } from "./pull-planner.js";
 import { RemoteDetector, type RemoteDetection } from "./remote-detector.js";
@@ -186,6 +193,12 @@ export class SyncOrchestrator {
   // 작업은 한 번에 하나만 돈다(S-09) — 위의 실행별 상태를 두 실행이 함께 쓰지 않도록.
   private readonly gate = new OperationGate();
 
+  /** 노트 링크가 가리키는 페이지 — push · pull · 링크 패스가 함께 쓴다. */
+  private readonly noteLinks: NoteLinks;
+  private readonly vaultTitles: VaultTitles;
+  /** 링크 패스 뒤에 되살릴 원본 표기 — 받은 노트의 것. */
+  private readonly localForms: LocalForms;
+
   constructor(
     private readonly config: Config,
     private readonly stateDb: IStateDB,
@@ -202,8 +215,10 @@ export class SyncOrchestrator {
       stateDb,
       (path) => vaultFs.excludesPath?.(path) ?? false,
     );
+    const noteLinks = new NoteLinks(stateDb, outside?.folder);
+    this.noteLinks = noteLinks;
     const pipeline = createDefaultPipeline({
-      wikilinkResolver: (text) => stateDb.resolveWikilink(text),
+      wikilinkResolver: (text, sourcePath) => noteLinks.resolve(text, sourcePath),
     });
     const imageHandler = new ImageHandler(
       vaultFs,
@@ -218,6 +233,7 @@ export class SyncOrchestrator {
         downloadTimeoutMs: config.advanced.mediaDownloadTimeoutMs,
       },
       stateDb,
+      outside?.folder,
     );
     this.fileHandler = new FileHandler(
       vaultFs,
@@ -352,10 +368,23 @@ export class SyncOrchestrator {
           { filePath: path, parentMode: config.notion.parentMode },
           children,
         );
-        return fresh === null || fresh !== note.replace(/\r\n/g, "\n");
+        if (fresh === null) return true;
+        // 다른 볼트도 링크 패스가 노트 링크를 푼다 — 풀면 같아지는 노트는 적지 않는다.
+        const linked = resolveNotionIdWikilinks(
+          fresh,
+          (id) => stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null,
+          (target) => noteLinks.linkTo(target, path),
+        ).markdown;
+        return linked !== note.replace(/\r\n/g, "\n");
       },
     );
     this.databaseSyncer.useMetaStore(this.metaStore);
+    this.localForms = new LocalForms(pipeline);
+    this.databaseSyncer.useLocalForms(this.localForms);
+    const pulledLinks = new PulledLinks(stateDb, notionClient, noteLinks);
+    this.databaseSyncer.usePulledLinks(pulledLinks);
+    this.vaultTitles = new VaultTitles(stateDb, vaultFs);
+    this.databaseSyncer.useVaultTitles(this.vaultTitles);
     this.puller = new PagePuller(
       config,
       stateDb,
@@ -371,6 +400,9 @@ export class SyncOrchestrator {
       this.detector,
       this.discovery,
       this.fileHandler,
+      pulledLinks,
+      this.localForms,
+      this.vaultTitles,
       this.metaStore,
     );
     this.pullPlanner = new PullPlanner(
@@ -396,6 +428,7 @@ export class SyncOrchestrator {
       this.drift,
       this.placement,
       this.recovery,
+      noteLinks,
     );
     this.conflictWorkflow = new ConflictWorkflow(
       config,
@@ -423,7 +456,7 @@ export class SyncOrchestrator {
       note: string;
       markers: PreserveMarker[];
       row: boolean;
-      layout?: MetaLayout;
+      place: MetaPlace;
     }> = [];
     for (const path of paths) {
       const record = this.stateDb.getByPath(path);
@@ -439,11 +472,12 @@ export class SyncOrchestrator {
       const beside =
         record.fileType === "file" &&
         (this.metaChildren.get(compactNotionId(record.notionPageId))?.length ?? 0) > 0;
+      const file = ownFileName(snapshotFrontmatter(record.baseSnapshot) ?? {}, path);
       notes.push({
         pageId: record.notionPageId,
         path,
         row: record.fileType === "db-row",
-        ...(beside ? { layout: "beside" as const } : {}),
+        place: { ...(beside ? { layout: "beside" as const } : {}), ...(file ? { file } : {}) },
         note: record.baseSnapshot.toString("utf-8"),
         markers: this.stateDb.getPreserveMarkers(path),
       });
@@ -586,6 +620,7 @@ export class SyncOrchestrator {
     this.placement.resetUnpreparedFolders();
     this.databaseCreator.reset();
     this.pusher.takeReadOnlySkips(); // 지난 실행이 중간에 끝나 남긴 것은 버린다
+    this.pusher.takeOverLimitSkips();
     this.pusher.takePlacementChanges();
     if (!options?.dryRun) await this.recovery.recoverInterruptedPushOps();
 
@@ -611,6 +646,7 @@ export class SyncOrchestrator {
           this.config,
           this.stateDb,
           this.notionClient,
+          this.vaultFs,
           scoped.filter((c) => c.type === "created").map((c) => c.path),
         );
     const filtered = scoped.filter((c) => !unverified.has(c.path));
@@ -818,6 +854,8 @@ export class SyncOrchestrator {
     // 볼트에서 지웠지만 Notion 에서 지우지 않은 노트 — 다음 pull 이 되살린다고 알린다(D8).
     const unsentDeletions: string[] = [];
 
+    this.noteLinks.settle();
+    this.noteLinks.expectNotes(pushing.filter((c) => c.type === "created").map((c) => c.path));
     let completed = 0;
     const total = movableFolders.length + pushing.length;
 
@@ -1041,9 +1079,9 @@ export class SyncOrchestrator {
           );
         }
       };
-      const relinkable = notesWithResolvableWikilinks(this.stateDb, pushedBodies).filter(
-        (path) => inAnyPathScope(path, options?.paths) && !excludeSet?.has(path),
-      );
+      const relinkable = notesWithResolvableWikilinks(this.stateDb, pushedBodies, (text, source) =>
+        this.noteLinks.resolve(text, source),
+      ).filter((path) => inAnyPathScope(path, options?.paths) && !excludeSet?.has(path));
       await runPool(relinkable, relink, {
         concurrency: this.config.advanced.concurrency,
         signal: options?.signal,
@@ -1060,6 +1098,7 @@ export class SyncOrchestrator {
     this.stateDb.clearCompletedOperations();
 
     const placementChanges = this.pusher.takePlacementChanges();
+    const overLimitSkipped = this.pusher.takeOverLimitSkips();
     return {
       createdDatabases: this.databaseCreator.createdCount,
       created: counts.created,
@@ -1070,6 +1109,7 @@ export class SyncOrchestrator {
       failed,
       duration: Date.now() - startTime,
       readOnlySkipped: this.pusher.takeReadOnlySkips(),
+      ...(overLimitSkipped.length > 0 ? { overLimitSkipped } : {}),
       ...(unsentDeletions.length > 0 ? { unsentDeletions } : {}),
       ...(renamed.applied.length > 0 ? { renamedProperties: renamed.applied } : {}),
       ...(edited.applied.length > 0 ? { schemaEdits: edited.applied } : {}),
@@ -1221,6 +1261,8 @@ export class SyncOrchestrator {
     const startTime = Date.now();
     this.assertConnectionScope();
     this.alignStatePaths();
+    this.noteLinks.settle();
+    this.localForms.clear();
     this.puller.beginPull();
     this.databaseSyncer.beginPull(this.puller.unlinkedVaultAtStart);
     this.rowSchemas.clear();
@@ -1356,6 +1398,7 @@ export class SyncOrchestrator {
         ...(await this.linkUpdater.apply([...relocated.applied, ...renamedRows.applied])),
         ...(await this.linkUpdater.dropEmbeds(this.databaseSyncer.takeRetiredBases())),
       ];
+      this.noteLinks.settle();
       const linkCount = writtenPaths.length > 0 ? await this.resolveNotionLinks(writtenPaths) : 0;
       // 기준 시각은 pull 을 시작한 때로, 받지 못한 변경(재시도까지 실패 · 중단으로 건너뜀)이
       // 있으면 그 수정 시각 앞으로 묶는다. 경로를 좁힌 pull 은 범위 밖을 받지 않았으므로
@@ -1487,6 +1530,14 @@ export class SyncOrchestrator {
       };
     }
 
+    const comingNames: string[] = [];
+    for (const change of workItems) {
+      if (change.type !== "created" || change.title === undefined) continue;
+      comingNames.push(await this.puller.fileNameFor(change.pageId, change.title));
+    }
+    // 다시 이을 노트는 제목이 아니라 제 파일 이름으로 온다 — 어느 것인지는 자리를 정할 때 안다.
+    if (comingNames.length > 0) comingNames.push(...(await this.vaultTitles.fileNames()));
+    this.noteLinks.expectNames(comingNames);
     let pullTotal = workItems.length;
     let pullCompleted = 0;
     // 행은 DB 를 조회해야 몇 개인지 안다 — 받을 행 수만큼 전체를 늘려 페이지와 한 수 · 한 목록으로
@@ -1687,14 +1738,14 @@ export class SyncOrchestrator {
         );
         detected = [...detected, ...found];
         pullTotal += found.length;
-        await runPool(this.puller.orderCreates(found), handle, {
+        await runPool(await this.puller.orderCreates(found), handle, {
           concurrency: this.config.advanced.concurrency,
           signal: options?.signal,
         });
       }
     };
 
-    await runPool(this.puller.orderCreates(workItems), firstPass, {
+    await runPool(await this.puller.orderCreates(workItems), firstPass, {
       concurrency: this.config.advanced.concurrency,
       signal: options?.signal,
     });
@@ -2040,6 +2091,8 @@ export class SyncOrchestrator {
       paths,
       async (pageId) => this.notionClient.extractTitle(await this.notionClient.getPage(pageId)),
       (blockIds) => readBlockAnchors(this.notionClient, blockIds),
+      (path, source) => this.noteLinks.linkTo(path, source),
+      (pageId, content) => this.localForms.restore(pageId, content),
     );
   }
 

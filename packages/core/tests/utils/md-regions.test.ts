@@ -258,6 +258,11 @@ describe("nextCodeSpan", () => {
     expect(nextCodeSpan("`a\\` b`", 0)).toEqual([0, 4]);
   });
 
+  it("닫는 백틱은 여는 것과 수가 같다 — 더 긴 백틱의 일부가 닫지 않는다", () => {
+    expect(nextCodeSpan("` ``` ` 끝 `x`", 0)).toEqual([0, 7]);
+    expect(nextCodeSpan("``a`b```c``", 0)).toEqual([0, 11]);
+  });
+
   it("짝 없는 백틱은 건너뛰고 다음 짝을 찾는다", () => {
     expect(nextCodeSpan("홑 `` 하나 `코드`", 0)).toEqual([8, 12]);
   });

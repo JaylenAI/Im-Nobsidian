@@ -108,6 +108,13 @@ export function toWallTime(iso: string, timeZone: string): string {
   return wall;
 }
 
+/** 달력에 있는 날짜인가 — `YYYY-MM-DD` 로 시작하는 글의 날짜 부분만 본다. */
+export function isCalendarDate(text: string): boolean {
+  const day = text.slice(0, 10);
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
+}
+
 /** 오프셋 없는 시각인가 — {@link toZonedIso} 가 바꾸는 모양. */
 export function isWallTime(text: string): boolean {
   return WALL_TIME_RE.test(text);

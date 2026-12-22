@@ -1,4 +1,3 @@
-import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { mapOutsideCodeFences } from "../../utils/md-regions.js";
 
 /**
@@ -10,25 +9,14 @@ import { mapOutsideCodeFences } from "../../utils/md-regions.js";
  * - `\[^1\]`/`\[^` → `[^1]`/`[^` — FootnoteGuard 가 push 때 이스케이프한
  *   각주 토큰을 원형으로 되돌린다(F25 왕복 복원).
  *
- * 다른 복원기(LocalImageRestorer 등)의 정규식이 원형 마커를 전제하므로
- * 가장 먼저(order 3) 실행한다.
+ * 코드와 수식을 가린 채(`maskCode`) 부른다 — 수식의 `\:` 는 간격이다(ADR-074). 예전에는 파이프라인의
+ * 후처리기여서 수식과 인라인 코드의 `\:` 도 풀었다.
  */
-export class EscapeNormalizer implements Processor {
-  readonly name = "EscapeNormalizer";
-  readonly order = 3;
-
-  process(input: ProcessorInput): ProcessorOutput {
-    if (input.context.direction !== "pull") {
-      return { content: input.content, metadata: input.metadata };
-    }
-
-    const content = mapOutsideCodeFences(input.content, (segment) =>
-      segment
-        .replace(/\\\[\^([^\]\\\n]+)\\\]/g, "[^$1]")
-        .replace(/\\\[\^/g, "[^")
-        .replace(/\\:/g, ":"),
-    );
-
-    return { content, metadata: input.metadata };
-  }
+export function normalizeEscapes(content: string): string {
+  return mapOutsideCodeFences(content, (segment) =>
+    segment
+      .replace(/\\\[\^([^\]\\\n]+)\\\]/g, "[^$1]")
+      .replace(/\\\[\^/g, "[^")
+      .replace(/\\:/g, ":"),
+  );
 }

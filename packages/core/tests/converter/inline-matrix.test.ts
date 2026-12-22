@@ -149,12 +149,17 @@ describe("I3 인라인 조합·중첩 span 라운드트립 (오프라인 결정�
     "https://example.com",
     "#태그",
     "a\\*b",
-    "==형광==",
     "$x$",
     "%%im-nobsidian:color:red%%빨강%%/color%%",
   ])("마크다운이 든 밑줄 %j → 보존 마커", (text) => {
     const src = `<span underline="true">${text}</span>`;
     expect(notionEnhancedToObsidian(src)).toBe(`%%im-nobsidian:underline%%${text}%%/underline%%`);
+  });
+
+  it("밑줄 속 글자 `==글==` 는 글자로 — Notion 에는 없는 표기다", () => {
+    expect(notionEnhancedToObsidian('<span underline="true">==형광==</span>')).toBe(
+      "%%im-nobsidian:underline%%=\\=형광=\\=%%/underline%%",
+    );
   });
 
   it("코드 안의 span 은 글자 그대로 둔다 — HTML 예제 코드", () => {

@@ -154,6 +154,8 @@ export interface MemoryPage {
   /** 아이콘 · 커버 — Notion 이 돌려주는 모양. 없으면 undefined. */
   icon?: Record<string, unknown>;
   cover?: Record<string, unknown>;
+  /** 보관했는가 — 휴지통(`archived`)과 다르다. */
+  isArchived?: boolean;
 }
 
 /** Notion 에서 사람이 고친 것으로 적는 편집자 id. */
@@ -220,6 +222,7 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
     last_edited_by: { object: "user", id: page.lastEditedBy },
     archived: page.archived,
     in_trash: page.archived,
+    is_archived: page.isArchived ?? false,
     parent:
       page.parentType === "database"
         ? { type: "database_id", database_id: page.parent }
@@ -376,8 +379,12 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
   );
   // 아이콘 · 커버 — 돌려주는 모양으로 적는다. 올린 파일은 서명 주소의 파일로, `null` 은 지운다.
   client.updatePageDecorations.mockImplementation(
-    async (id: string, decorations: Record<string, Record<string, unknown> | null>) => {
+    async (
+      id: string,
+      { is_archived, ...decorations }: Record<string, Record<string, unknown> | null>,
+    ) => {
       const page = touch(id);
+      if (is_archived !== undefined) page.isArchived = is_archived as unknown as boolean;
       for (const key of ["icon", "cover"] as const) {
         if (!(key in decorations)) continue;
         const value = decorations[key];
@@ -395,14 +402,18 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
   );
   // DB 조회 — 휴지통이 아닌 행. 생성 요청이 적용됐는지 모를 때 행을 찾는 경로가 제목 조건을 쓴다.
   client.queryAllDatabasePages.mockImplementation(
-    async (databaseId: string, filter?: { title?: { equals?: string } }) =>
+    async (
+      databaseId: string,
+      filter?: { title?: { equals?: string }; last_edited_time?: { on_or_after?: string } },
+    ) =>
       [...pages.values()]
         .filter(
           (page) =>
             page.parentType === "database" &&
             page.parent === databaseId &&
             !page.archived &&
-            (filter?.title?.equals === undefined || page.title === filter.title.equals),
+            (filter?.title?.equals === undefined || page.title === filter.title.equals) &&
+            page.lastEdited >= (filter?.last_edited_time?.on_or_after ?? ""),
         )
         .map(view),
   );
@@ -411,11 +422,25 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
     touch(id).body = markdown;
     return { markdown: markdownOf(id), truncated: false, unknown_block_ids: [] };
   });
-  client.getPageMarkdown.mockImplementation(async (id: string) => ({
-    markdown: markdownOf(id),
-    truncated: false,
-    unknown_block_ids: [],
-  }));
+  client.getPageMarkdown.mockImplementation(async (id: string) => {
+    const markdown = markdownOf(id);
+    return {
+      markdown,
+      truncated: false,
+      unknown_block_ids: [],
+      ...(markdown === "" ? {} : { raw: markdown }),
+    };
+  });
+  // 옛 글을 본문의 «한 조각» 으로 찾아 바꾼다 — 바깥에 더해진 글은 남고, 없거나 여럿이면 쓰지 않는다(2026-12-22 실측).
+  client.swapPageMarkdown.mockImplementation(async (id: string, raw: string, markdown: string) => {
+    const around = markdownOf(id).split(raw);
+    if (around.length !== 2) return null;
+    await client.replacePageMarkdown(id, markdown);
+    const [before, after] = around.map((part) => part.replace(/\n?<page url=[^\n]*<\/page>/g, ""));
+    const page = find(id);
+    page.body = `${before}${page.body}${after}`;
+    return { markdown: markdownOf(id), truncated: false, unknown_block_ids: [] };
+  });
   client.archivePage.mockImplementation(async (id: string) => {
     touch(id).archived = true;
   });

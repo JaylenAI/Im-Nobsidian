@@ -1,3 +1,4 @@
+import { opensAsFrontmatter } from "../../utils/frontmatter.js";
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { MARKER_BRAND } from "../../constants/markers.js";
 import { CLAMPED_INDENT } from "../callout-indent.js";
@@ -6,6 +7,7 @@ import {
   closesCodeFence,
   type CodeFenceOpening,
   FOOTNOTE_DEF_RE,
+  indentWidth,
   MATH_FENCE_RE,
   openCodeFence,
 } from "../../utils/md-regions.js";
@@ -65,10 +67,10 @@ export class BlockSpacer implements Processor {
     if (input.context.direction !== "pull") {
       return { content: input.content, metadata: input.metadata };
     }
-    return {
-      content: respace(input.content, input.metadata.notionExportCompact),
-      metadata: input.metadata,
-    };
+    const spaced = respace(input.content, input.metadata.notionExportCompact);
+    // 맨 앞 빈 줄은 본문의 구분선이 속성을 여는 줄로 읽히지 않게 하는 것이다(`FrontmatterGenerator`) — 남긴다.
+    const guarded = opensAsFrontmatter(spaced) && !opensAsFrontmatter(input.content);
+    return { content: guarded ? `\n${spaced}` : spaced, metadata: input.metadata };
   }
 }
 
@@ -80,7 +82,7 @@ type BlockKind = "list" | "quote" | "table" | "footnote" | "fence" | "math" | "o
  */
 const LIST_ITEM_RE = new RegExp(String.raw`^[ \t]*${LIST_MARKER_SOURCE}(?:\s|$)`);
 const QUOTE_RE = /^[ \t]*>/;
-const CALLOUT_START_RE = /^[ \t]*>\s*\[![^\]]*\]/;
+const CALLOUT_START_RE = /^[ \t]*>\s*\[![^\][]*\]/;
 const TABLE_ROW_RE = /^[ \t]*\|/;
 const BRAND_MARKER_LINE_RE = new RegExp(`^[ \\t]*%%\\s*${MARKER_BRAND}:`);
 const TABS_OPEN_RE = /^[ \t]*<tabs>\s*$/;
@@ -128,7 +130,9 @@ export function respace(content: string, sourceCompact?: boolean): string {
   // 압축형 감지 휴리스틱(플래그 미지정 시 폴백) — 간격이 이미 있는 문서는 손대지 않는다.
   // sourceCompact === true 면 orchestrator 가 원시 export 로 이미 판정했으므로 건너뛴다
   // (enhanced 변환이 끼운 빈 줄이 휴리스틱을 오판시키는 것을 차단, D1).
-  if (sourceCompact === undefined && hasBlankOutsideFences(lines, start)) return content;
+  // 글 앞의 빈 줄은 간격이 아니다(`FrontmatterGenerator` 가 구분선 앞에 둔다).
+  const firstText = lines.findIndex((line, i) => i >= start && !isBlankLine(line));
+  if (sourceCompact === undefined && hasBlankOutsideFences(lines, firstText)) return content;
 
   const body = spaceBlocks(lines.slice(start));
   const tail = content.endsWith("\n") ? "\n" : "";
@@ -142,7 +146,7 @@ export function respace(content: string, sourceCompact?: boolean): string {
  * @param keepIndent 콜아웃 본문 — 들여쓴 줄은 앞 블록에 그대로 붙이고 탭을 펴지 않는다. 콜아웃 안 목록의 탭은
  *   push 가 항목의 자식 깊이로 읽는 구조다(M3).
  */
-function spaceBlocks(lines: readonly string[], keepIndent = false): string {
+export function spaceBlocks(lines: readonly string[], keepIndent = false): string {
   const blocks: Block[] = [];
   // 열린 펜스 — 코드면 여는 펜스, 수식이면 "math". 코드 안의 ```bash · 짧은 펜스 줄에서 닫으면
   // 그 뒤 코드를 문단으로 보고 빈 줄을 끼운다(S-25). 닫는 줄은 Obsidian 이 읽는 대로 가린다.
@@ -258,7 +262,14 @@ function spaceBlocks(lines: readonly string[], keepIndent = false): string {
       // 로 융합돼 **뒤 토글의 머리줄이 앞 토글의 본문 텍스트가 된다**(실측: `Creai LLM.md`
       // 왕복에서 `<details>` 8→7 소실). 블록에서 떼어 내지는 않고(뒤따르는 4칸 자식의
       // 코드블록 오파싱 방지) 빈 줄만 되살려 두 경계 요구를 동시에 만족시킨다.
-      if (QUOTE_RE.test(line) && (atBoundary || CALLOUT_START_RE.test(line))) {
+      // 더 깊은 항목 뒤의 얕은 인용도 — 붙이면 Obsidian 이 깊은 항목 안에 그린다(1.12.4 실측).
+      const previous = last()!.lines[last()!.lines.length - 1]!;
+      if (
+        QUOTE_RE.test(line) &&
+        (atBoundary ||
+          (CALLOUT_START_RE.test(line) && QUOTE_RE.test(previous)) ||
+          leavesDeeperItem(previous, line))
+      ) {
         appendToLast("");
       } else if (continuesListParagraph(last()!.lines[last()!.lines.length - 1]!, line)) {
         // 더 깊은 항목 뒤의 얕은 글 — 빈 줄로 끊지 않으면 Obsidian 이 앞 항목 문단에 이어 그린다(C3).
@@ -291,6 +302,13 @@ function spaceBlocks(lines: readonly string[], keepIndent = false): string {
   return blocks
     .map((b) => (b.kind === "quote" ? spaceCalloutBody(b.lines) : b.lines).join("\n"))
     .join("\n\n");
+}
+
+/** 앞 줄이 이 줄보다 얕지 않은 목록 항목(이나 그 자식 글)인가 — 이 줄의 부모는 더 위에 있다. */
+function leavesDeeperItem(previous: string, line: string): boolean {
+  if (QUOTE_RE.test(previous) || previous.trim() === "") return false;
+  const width = (text: string) => indentWidth(/^[ \t]*/.exec(text)![0]);
+  return width(previous) >= width(line);
 }
 
 /** 줄머리 — 들여쓰기와 인용 표시 하나. */
