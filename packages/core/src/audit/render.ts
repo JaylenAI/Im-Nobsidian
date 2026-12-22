@@ -40,7 +40,7 @@ export const RENDER_LINE_RULES: readonly RenderLineRule[] = [
     label: "콜아웃 4칸+ 들여쓰기",
     // Obsidian 은 절대 들여쓰기 4칸부터 들여쓰기 코드블록으로 오파싱한다.
     // 콜아웃이 통째로 회색 코드 상자가 되어 서식이 전부 죽는다.
-    re: /^(?: {4,}|\t)+>\s*\[!/,
+    re: /^(?: {4,}|\t)+>\s*\[!(?!\[)/,
   },
   {
     code: "②",

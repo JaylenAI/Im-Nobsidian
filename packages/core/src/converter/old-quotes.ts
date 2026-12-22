@@ -22,7 +22,7 @@ interface Quote {
 }
 
 const QUOTE_LINE_RE = /^([ \t]*)>/;
-const CALLOUT_HEAD_RE = /^\s*\[![^\]]*\]/;
+const CALLOUT_HEAD_RE = /^\s*\[![^\][]*\]/;
 const FENCE_LINE_RE = /^\s*(?:`{3}|~{3})/;
 const INLINE_MATH_LINE_RE = /^\$\$(.+)\$\$$/;
 /** 예전 push 가 콜아웃을 알아보지 못한 들여쓰기(칸). */
@@ -200,6 +200,6 @@ function literalLines(lines: readonly string[]): string[] {
       if (text === "") return BLANK_KEY;
       if (text === "$$") return "imnmath";
       if (FENCE_LINE_RE.test(text)) return FENCE_KEY;
-      return escapeLeadingMarker(text).replace(/^(?=\||\[!)/, "\\");
+      return escapeLeadingMarker(text).replace(/^(?=\||\[!(?!\[))/, "\\");
     });
 }
