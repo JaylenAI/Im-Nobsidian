@@ -70,9 +70,6 @@ const MARKED_TOGGLE_HEADING_RE = new RegExp(
  */
 const TRAILING_COLOR_RE = /[ \t]*\{color="([a-z_]+)"\}$/;
 
-/** 일반 제목 — push 폴백에서 본문 경계를 정할 때 쓴다. */
-const ANY_HEADING_RE = /^(#{1,6})[ \t]/;
-
 function headingLine(hashes: string, title: string, suffix: string): string {
   return [hashes, title.trim(), suffix].filter((part) => part !== "").join(" ");
 }
@@ -85,12 +82,15 @@ function headingLine(hashes: string, title: string, suffix: string): string {
  *
  * 끝 마커를 붙이는 이유는 {@link TOGGLE_HEADING_START} 주석 참조 — 자식을 열 0 으로
  * 내리는 순간 자식과 후속 형제가 구분되지 않기 때문이다.
+ *
+ * 자식 없는 토글 헤딩은 끝 마커를 두지 않는다. 다만 다른 토글 헤딩 안에 있으면 둔다 — 두지 않으면 바깥의 끝 마커가
+ * 안쪽의 것으로 읽힌다.
  */
 export function convertToggleHeadings(content: string): string {
   return convertLevel(content.split("\n")).join("\n");
 }
 
-function convertLevel(lines: readonly string[]): string[] {
+function convertLevel(lines: readonly string[], nested = false): string[] {
   const out: string[] = [];
   // 컨테이너 경계는 문서 앞부터의 전방 스캔이라 레벨당 한 번만 계산하면 된다.
   const ends = containerBlockEnds(lines);
@@ -131,8 +131,9 @@ function convertLevel(lines: readonly string[]): string[] {
     }
 
     if (lastChild === i) {
-      // 자식 없는 토글 헤딩 — 속성만 마커로 바꾼다(끝 마커 불필요).
+      // 자식 없는 토글 헤딩 — 속성만 마커로 바꾼다.
       out.push(indent + headingLine(hashes, title, TOGGLE_HEADING_START));
+      if (nested) out.push(indent + TOGGLE_HEADING_END);
       continue;
     }
 
@@ -140,7 +141,7 @@ function convertLevel(lines: readonly string[]): string[] {
     // 것이며, push 의 `indentContainerBody(body, indent + "\t")` 와 정확히 역함수다.
     const body = dedentContainerBody(lines.slice(i + 1, lastChild + 1).join("\n"));
     // 중첩 토글 헤딩은 dedent 로 열 0 에 올라왔으므로 재귀가 같은 규칙으로 처리한다.
-    const inner = convertLevel(body.split("\n")).join("\n");
+    const inner = convertLevel(body.split("\n"), true).join("\n");
     out.push(indent + headingLine(hashes, title, TOGGLE_HEADING_START));
     out.push(...(indent === "" ? inner : indentContainerBody(inner, indent)).split("\n"));
     out.push(indent + TOGGLE_HEADING_END);
@@ -155,9 +156,9 @@ function convertLevel(lines: readonly string[]): string[] {
 /**
  * `### 제목 %%…toggle-heading%%` + 열 0 본문 → `### 제목 {toggle="true"}` + 탭 들여쓴 자식.
  *
- * 본문 경계는 끝 마커로 정한다. 마커가 없는 구버전 볼트 문서(또는 사용자가 지운 경우)는
- * "다음 동급 이상 제목까지"로 폴백한다 — 사람이 기대하는 섹션 의미론이자, 토글 헤딩을
- * 통째로 잃는 것보다 낫다.
+ * 본문 경계는 끝 마커로 정한다. 끝 마커가 없으면 자식 없는 토글 헤딩이다. 예전에는 "다음 동급 이상 제목까지" 를
+ * 자식으로 보아, Notion 에서 빈 토글 제목이던 노트를 고쳐 올리면 그 뒤의 글이 모두 토글 안으로 들어갔다
+ * (2026-12-22 실측). 끝 마커는 시작 마커와 같은 날 생겼으므로 끝 마커를 모르던 노트는 없다.
  */
 export function restoreToggleHeadings(content: string): string {
   return restoreLevel(content.split("\n")).join("\n");
@@ -165,6 +166,7 @@ export function restoreToggleHeadings(content: string): string {
 
 function restoreLevel(lines: readonly string[]): string[] {
   const out: string[] = [];
+  const ends = matchedEnds(lines);
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -179,51 +181,35 @@ function restoreLevel(lines: readonly string[]): string[] {
     const color = TRAILING_COLOR_RE.exec(marked.trim())?.[1];
     const title = marked.trim().replace(TRAILING_COLOR_RE, "");
     const attrs = color === undefined ? '{toggle="true"}' : `{toggle="true" color="${color}"}`;
-    const bound = findBodyEnd(lines, i + 1, hashes.length);
+    const end = ends.get(i);
+    if (end === undefined) {
+      out.push(indent + headingLine(hashes, title, attrs));
+      continue;
+    }
     // 본문은 제목과 같은 깊이에 있다(pull 대칭). 열 0 으로 내려 재귀시킨 뒤 제목보다 한
     // 단계 깊게 되입히면 NFM 의 "제목 + 한 단계 들여쓴 자식" 구조가 그대로 복원된다.
-    const raw = stripContainerIndent(lines.slice(i + 1, bound.bodyEnd).join("\n"), indent);
+    const raw = stripContainerIndent(lines.slice(i + 1, end).join("\n"), indent);
     const inner = restoreLevel(raw.split("\n"));
     const body = inner.join("\n").replace(/^\n+/, "").replace(/\n+$/, "");
 
     out.push(indent + headingLine(hashes, title, attrs));
     if (body.trim() !== "") out.push(...indentContainerBody(body, `${indent}\t`).split("\n"));
-    i = bound.consumed;
+    i = end;
   }
 
   return out;
 }
 
-/**
- * 본문의 끝(exclusive)과 루프가 이어받을 인덱스를 찾는다.
- * 중첩 토글 헤딩의 끝 마커를 제 것으로 오인하지 않도록 깊이를 센다.
- */
-function findBodyEnd(
-  lines: readonly string[],
-  from: number,
-  level: number,
-): { bodyEnd: number; consumed: number } {
-  let depth = 0;
-
-  for (let j = from; j < lines.length; j++) {
-    const line = lines[j]!;
-
-    if (MARKED_TOGGLE_HEADING_RE.test(line)) {
-      depth++;
-      continue;
+/** 시작 마커 줄 → 짝인 끝 마커 줄. 끝 마커는 가장 가까운, 아직 닫히지 않은 시작 마커의 것이다. */
+function matchedEnds(lines: readonly string[]): ReadonlyMap<number, number> {
+  const open: number[] = [];
+  const ends = new Map<number, number>();
+  lines.forEach((line, i) => {
+    if (MARKED_TOGGLE_HEADING_RE.test(line)) open.push(i);
+    else if (line.trim() === TOGGLE_HEADING_END) {
+      const start = open.pop();
+      if (start !== undefined) ends.set(start, i);
     }
-    if (line.trim() === TOGGLE_HEADING_END) {
-      if (depth > 0) {
-        depth--;
-        continue;
-      }
-      return { bodyEnd: j, consumed: j };
-    }
-
-    // 폴백 경계 — 끝 마커가 없는 문서에서만 도달한다.
-    const heading = ANY_HEADING_RE.exec(line);
-    if (heading && heading[1]!.length <= level) return { bodyEnd: j, consumed: j - 1 };
-  }
-
-  return { bodyEnd: lines.length, consumed: lines.length - 1 };
+  });
+  return ends;
 }
