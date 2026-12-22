@@ -41,6 +41,8 @@ import {
   remotePresence,
 } from "./remote-deletion.js";
 import { diffRowProperties } from "./row-properties.js";
+import type { ConversionContext } from "../types/convert.js";
+import type { LocalForms } from "./local-forms.js";
 import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import { extractAliases, noteTitle, retitledInNotion } from "./note-title.js";
 import { createdDatabaseTitle } from "./database-creator.js";
@@ -266,6 +268,13 @@ export class DatabaseSyncer {
 
   useMetaStore(store: NotionMetaStore): void {
     this.metaStore = store;
+  }
+
+  /** 링크 패스 뒤 원본의 표기를 되살릴 행. */
+  private localForms: LocalForms | undefined;
+
+  useLocalForms(forms: LocalForms): void {
+    this.localForms = forms;
   }
 
   private get decorations(): PageDecorations {
@@ -1800,22 +1809,21 @@ export class DatabaseSyncer {
       }
     }
 
-    const content = this.pipeline.convertToMarkdown(
-      markdown,
-      {
-        direction: "pull",
-        path: "markdown-api",
-        filePath,
-        parentMode: "database",
-      },
-      {
-        properties,
-        notionExportCompact: exportCompact,
-        localContent: formLocal,
-        // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
-        notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
-      },
-    );
+    const context: ConversionContext = {
+      direction: "pull",
+      path: "markdown-api",
+      filePath,
+      parentMode: "database",
+    };
+    const metadata = {
+      properties,
+      notionExportCompact: exportCompact,
+      localContent: formLocal,
+      // 이 렌더러가 적는 키 — 속성과 제목 · 커버 · 아이콘. 나머지는 로컬 키다(F-08).
+      notionKeys: [...this.propertyMapper.ownedKeys(rawProperties), "title", ...DECORATION_KEYS],
+    };
+    const content = this.pipeline.convertToMarkdown(markdown, context, metadata);
+    this.localForms?.remember(page.id, content, context, metadata);
     return {
       content,
       title,

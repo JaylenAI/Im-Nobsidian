@@ -64,13 +64,17 @@ describe("새 노트를 만드는 차례", () => {
     ]);
   });
 
-  it("경로로 가리키면 그 노트, 같은 파일 이름이 둘이면 이름만으로는 고르지 않는다", () => {
-    const changes = [change("p.md"), change("A/same.md"), change("B/same.md")];
-    const contents = new Map([["p.md", "[[same]] [[B/same]]"]]);
+  it("경로로 가리키면 그 노트, 같은 파일 이름이 둘이면 Obsidian 이 여는 노트", () => {
+    const changes = [change("p.md"), change("A/same.md"), change("B/same.md"), change("B/q.md")];
+    const contents = new Map([
+      ["p.md", "[[B/same]]"],
+      ["B/q.md", "[[same]]"],
+    ]);
 
     const { waitsFor } = orderByLinkTargets(changes, contents);
 
     expect(waitsFor.get("p.md")).toEqual(["B/same.md"]);
+    expect(waitsFor.get("B/q.md")).toEqual(["B/same.md"]);
   });
 
   it("이미 있는 노트 · 자기 링크는 기다리지 않는다", () => {

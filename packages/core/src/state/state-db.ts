@@ -11,6 +11,7 @@ import { generateId } from "../utils/id.js";
 import { getLogger } from "../utils/logger.js";
 import { STATE_DB_MIGRATIONS } from "./migrations/index.js";
 import type { IStateDB } from "./state-db-interface.js";
+import { NoteLinkIndex } from "./note-link-index.js";
 import { SAVED_STATE_TABLES_QUERY, SavedStateDbError } from "./saved-state-db-error.js";
 import { WIKILINK_LOOKUPS, wikilinkLookupsIn } from "./wikilink-lookup.js";
 import { StateLock, stateDbLockPath } from "./state-lock.js";
@@ -22,6 +23,11 @@ export class StateDB implements IStateDB {
    * 준비하면 5,000 노트 첫 push 에서 준비만 3초였다(P10 실측). 스키마가 바뀌면 SQLite 가 다시 준비한다.
    */
   private readonly statements = new Map<string, Database.Statement>();
+  private readonly noteLinks = new NoteLinkIndex(() =>
+    (this.sql("SELECT * FROM wikilink_map").all() as RawWikilinkRow[]).map((row) =>
+      this.mapWikilinkRow(row),
+    ),
+  );
 
   private constructor(
     db: Database.Database,
@@ -319,7 +325,13 @@ export class StateDB implements IStateDB {
 
   // --- wikilink_map ---
 
+  notesNamed(key: string): readonly WikilinkEntry[] {
+    return this.noteLinks.named(key);
+  }
+
   resolveWikilink(text: string): WikilinkEntry | null {
+    const byFile = this.noteLinks.find(text);
+    if (byFile) return byFile;
     for (const lookup of WIKILINK_LOOKUPS) {
       const row = this.sql(lookup.sql).get(...lookup.params(text)) as RawWikilinkRow | undefined;
       if (row) return this.mapWikilinkRow(row);
@@ -347,10 +359,12 @@ export class StateDB implements IStateDB {
       `INSERT OR REPLACE INTO wikilink_map (obsidian_path, notion_page_id, title, aliases, updated_at)
         VALUES (?, ?, ?, ?, datetime('now'))`,
     ).run(entry.obsidianPath, entry.notionPageId, entry.title, JSON.stringify(entry.aliases));
+    this.noteLinks.put(entry);
   }
 
   deleteWikilink(obsidianPath: string): void {
     this.sql("DELETE FROM wikilink_map WHERE obsidian_path = ?").run(obsidianPath);
+    this.noteLinks.drop(obsidianPath);
   }
 
   // --- sync_metadata ---
@@ -503,7 +517,12 @@ export class StateDB implements IStateDB {
   // --- transaction ---
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    try {
+      return this.db.transaction(fn)();
+    } catch (error) {
+      this.noteLinks.reset();
+      throw error;
+    }
   }
 
   // --- private ---

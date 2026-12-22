@@ -1,18 +1,15 @@
 /**
- * 위키링크 글자 → `wikilink_map` 행을 찾는 조회들 — 앞에서부터 처음 맞는 행을 쓴다.
+ * 위키링크 글자 → `wikilink_map` 행. 파일 이름 · 경로로는 {@link NoteLinkIndex} 가 먼저 찾는다 — Obsidian 이 여는 노트다.
+ * 여기는 파일로 찾지 못한 글자를 제목 → 별칭 차례로 찾는 조회들이다. 앞에서부터 처음 맞는 행을 쓴다.
  *
  * CLI 의 better-sqlite3(`StateDB`)와 플러그인의 sql.js(`SqlJsStateDB`)가 같은 차례 · 같은 SQL 을 쓰도록
  * 여기 한 벌만 둔다. 예전에는 두 곳에 손으로 베껴 있었다.
  *
- * - 제목 → 별칭 → 파일 이름 차례. 파일 이름은 `[[노트]]` 와 `[[폴더/노트]]` 둘 다 받는다.
- *   예전 조회(`LIKE '%/노트.md'`)는 슬래시가 앞에 있어야 맞아서 볼트 맨 위 노트와 경로 붙은 링크를 못 찾았다 —
- *   제목이 파일 이름과 다른 노트(파일 이름에 못 쓰는 글자를 바꾼 노트)로 가는 링크가 Notion 에서 글로 남았다.
+ * - 제목이 파일 이름과 다른 노트(파일 이름에 못 쓰는 글자를 바꾼 노트)로 가는 `[[제목]]` 을 찾는다.
  * - LIKE 의 `%` · `_` 는 글자로 견준다. 예전에는 `a_b` 가 `a-b.md` 에도 맞았다.
  * - 링크 글자는 NFC 로 견준다 — 볼트 경로 · 제목이 NFC 다. macOS 에서 붙여 넣은 NFD 글자도 같은 노트로 간다.
- * - 끝으로 대소문자를 가리지 않고 한 번 더 — Obsidian 은 `[[note]]` 를 `Note.md` 로 잇는다. SQLite 의 `NOCASE` 는
- *   ASCII 만 접는다.
- * - 별칭과 경로 꼬리(`%/노트.md`)는 무늬가 `%` 로 시작해 색인을 못 쓴다 — 어디에도 없는 링크(아직 올리지 않은 노트로 가는
- *   링크)는 그 둘에서 표를 훑는다. 5,000 노트 첫 push 에서 1초 남짓이다(P10 실측) — Notion 요청 시간에 견주면 작다.
+ * - 끝으로 대소문자를 가리지 않고 한 번 더. SQLite 의 `NOCASE` 는 ASCII 만 접는다.
+ * - 별칭은 무늬가 `%` 로 시작해 색인을 못 쓴다 — 어디에도 없는 링크(아직 올리지 않은 노트로 가는 링크)는 표를 훑는다.
  */
 export interface WikilinkLookup {
   readonly sql: string;
@@ -33,17 +30,8 @@ export const WIKILINK_LOOKUPS: readonly WikilinkLookup[] = [
     params: (text) => [`%${escapeLike(JSON.stringify(nfc(text)))}%`],
   },
   {
-    sql: `SELECT * FROM wikilink_map WHERE obsidian_path = ? OR obsidian_path LIKE ? ESCAPE '${LIKE_ESCAPE}'`,
-    params: (text) => [`${nfc(text)}.md`, `%/${escapeLike(nfc(text))}.md`],
-  },
-  // 둘을 OR 로 묶으면 SQLite 가 색인을 못 쓰고 표를 다 훑는다(P10) — 따로 묻는다(색인: 마이그레이션 006)
-  {
     sql: "SELECT * FROM wikilink_map WHERE title = ? COLLATE NOCASE",
     params: (text) => [nfc(text)],
-  },
-  {
-    sql: "SELECT * FROM wikilink_map WHERE obsidian_path = ? COLLATE NOCASE",
-    params: (text) => [`${nfc(text)}.md`],
   },
 ];
 

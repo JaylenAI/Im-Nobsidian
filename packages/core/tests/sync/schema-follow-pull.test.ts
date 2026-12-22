@@ -98,6 +98,7 @@ function setup() {
     setMeta: vi.fn((k: string, v: string) => void metaStore.set(k, v)),
     storePreserveMarkers: vi.fn(),
     getPreserveMarkers: vi.fn().mockReturnValue([]),
+    notesNamed: vi.fn().mockReturnValue([]),
     resolveWikilink: vi.fn().mockReturnValue(null),
     resolvePageId: vi.fn().mockReturnValue(null),
     transaction: vi.fn((fn: () => unknown) => fn()),

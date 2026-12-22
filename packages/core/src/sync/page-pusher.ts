@@ -98,6 +98,7 @@ import { diffRowProperties, withUnsentProperties } from "./row-properties.js";
 import type { RowSchemaCache } from "./row-schema-cache.js";
 import { dataSourceIdOf } from "./schema-ledger.js";
 import type { RunObservation } from "./run-observation.js";
+import type { NoteLinks } from "./note-links.js";
 import type { VaultFS } from "./vault-fs.js";
 
 /** DB 행을 보낼 때 견줄 기준 — 속성 · 제목 · 본문(null 이면 모름: 본문을 보낸다). */
@@ -164,6 +165,7 @@ export class PagePusher {
     private readonly drift: RemoteDriftChecker,
     private readonly placement: FolderPlacement,
     private readonly recovery: InterruptedSyncRecovery,
+    private readonly noteLinks: NoteLinks,
   ) {
     this.journal = new UpdateJournal(stateDb);
   }
@@ -412,7 +414,7 @@ export class PagePusher {
       path: selectedPath,
       filePath: path,
       parentMode: this.config.notion.parentMode,
-      anchors: await this.anchorLookup(content, null),
+      anchors: await this.anchorLookup(content, null, path),
     });
     // 제목은 frontmatter `title` 이 먼저다 — 갱신(changedPageTitle) · 이동(titleAfterMove)과 같은
     // 규칙이어야 만든 뒤 첫 갱신에서 제목이 뒤집히지 않는다. 행도 같다(pushRowUpdate).
@@ -567,12 +569,13 @@ export class PagePusher {
   private async anchorLookup(
     content: string,
     selfPageId: string | null,
+    path: string,
   ): Promise<AnchorLookup | undefined> {
     const pages = new Map<string, string[]>();
     for (const target of anchoredWikilinkTargets(content)) {
       const { note, anchor } = splitAnchor(target)!;
       const pageId =
-        note === "" ? selfPageId : (this.stateDb.resolveWikilink(note)?.notionPageId ?? null);
+        note === "" ? selfPageId : (this.noteLinks.resolve(note, path)?.notionPageId ?? null);
       if (!pageId) continue;
       const key = compactNotionId(pageId);
       pages.set(key, [...(pages.get(key) ?? []), anchor]);
@@ -640,7 +643,7 @@ export class PagePusher {
       path: updatePath,
       filePath: path,
       parentMode: this.config.notion.parentMode,
-      anchors: await this.anchorLookup(content, record.notionPageId),
+      anchors: await this.anchorLookup(content, record.notionPageId, path),
     });
 
     // 덮어쓰기 전에 pull 하지 않은 Notion 편집이 없는지 본다(N-05). 본문 밖만 바뀌었으면 본문은
@@ -1278,7 +1281,7 @@ export class PagePusher {
       path: selectedPath,
       filePath: path,
       parentMode: "database",
-      anchors: await this.anchorLookup(content, null),
+      anchors: await this.anchorLookup(content, null, path),
     });
 
     const placeholder = this.stateDb.upsert({
@@ -1560,7 +1563,7 @@ export class PagePusher {
         path: selectedPath,
         filePath: path,
         parentMode: "database",
-        anchors: await this.anchorLookup(content, pageId),
+        anchors: await this.anchorLookup(content, pageId, path),
       });
       const converted = conversionResult;
       const pushed = await this.journal.run(record.id, computeHash(content), () =>

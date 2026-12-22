@@ -41,6 +41,9 @@ export interface IStateDB {
   delete(id: string): void;
 
   // wikilink_map
+  /** 파일 이름이 같은 노트들 — `key` 는 `linkNameKey(경로)`. */
+  notesNamed(key: string): readonly WikilinkEntry[];
+  /** 링크 글자가 가리키는 노트 — 파일 이름 · 경로, 제목, 별칭 차례. 링크를 쓴 노트를 알면 `NoteLinks` 를 쓴다. */
   resolveWikilink(text: string): WikilinkEntry | null;
   /** relation 값의 위키링크 — 대상 DB(`parentIds`)의 행 가운데서만 찾는다(`wikilinkLookupsIn`). */
   resolveWikilinkIn(text: string, parentIds: readonly string[]): WikilinkEntry | null;

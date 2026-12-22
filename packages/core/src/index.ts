@@ -82,6 +82,7 @@ export {
   StateDbUnavailableError,
   SavedStateDbError,
   SAVED_STATE_TABLES_QUERY,
+  NoteLinkIndex,
   WIKILINK_LOOKUPS,
   wikilinkLookupsIn,
   StateLock,

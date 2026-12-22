@@ -106,6 +106,7 @@ export function createMockStateDb() {
     setMeta: vi.fn(),
     storePreserveMarkers: vi.fn(),
     getPreserveMarkers: vi.fn().mockReturnValue([]),
+    notesNamed: vi.fn().mockReturnValue([]),
     resolveWikilink: vi.fn().mockReturnValue(null),
     resolvePageId: vi.fn().mockReturnValue(null),
     transaction: vi.fn().mockImplementation((fn: () => unknown) => fn()),
