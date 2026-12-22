@@ -62,6 +62,7 @@ import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import type { RunObservation } from "./run-observation.js";
 import type { LocalForms } from "./local-forms.js";
 import type { PulledLinks } from "./pulled-links.js";
+import type { VaultTitles } from "./vault-titles.js";
 import { readLocalNote, type VaultFS } from "./vault-fs.js";
 import {
   findUntrackedNote,
@@ -162,6 +163,7 @@ export class PagePuller {
     private readonly fileHandler: FileHandler,
     private readonly pulledLinks: PulledLinks,
     private readonly localForms: LocalForms,
+    private readonly vaultTitles: VaultTitles,
     /** 메타 DB(ADR-061) — 없으면 받기 직전의 로컬 노트로만 로컬 표기를 되살린다. */
     private readonly metaStore?: NotionMetaStore,
   ) {}
@@ -179,6 +181,7 @@ export class PagePuller {
     this.vacatedFolders.clear();
     this.unlinkedVault = !this.stateDb.getAll().some((record) => record.notionPageId !== null);
     this.metaStore?.startRun();
+    this.vaultTitles.startRun();
   }
 
   /**
@@ -288,9 +291,15 @@ export class PagePuller {
 
   /**
    * 새로 받을 페이지의 파일 이름(확장자 없이) — 노트를 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면 제목으로.
+   *
+   * @param folder 놓일 폴더 — 주면 그 폴더에 이 제목을 적은 노트가 상태 기록 없이 있을 때 그 노트의 이름을 쓴다(다시 잇는다).
    */
-  async fileNameFor(pageId: string, title: string): Promise<string> {
-    return (await this.metaStore?.placeOf(pageId))?.file ?? sanitizeFileName(title);
+  async fileNameFor(pageId: string, title: string, folder?: string): Promise<string> {
+    return (
+      (await this.metaStore?.placeOf(pageId))?.file ??
+      (folder === undefined ? undefined : await this.vaultTitles.fileNameFor(folder, title)) ??
+      sanitizeFileName(title)
+    );
   }
 
   /**
@@ -312,9 +321,10 @@ export class PagePuller {
   async plannedExclusion(pageId: string): Promise<string | null> {
     if (!this.vaultFs.excludesPath) return null;
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
+    const parent = await this.resolveParentPath(page);
     return this.excludedCreatePath(
-      await this.resolveParentPath(page),
-      await this.fileNameFor(pageId, this.notionClient.extractTitle(page)),
+      parent,
+      await this.fileNameFor(pageId, this.notionClient.extractTitle(page), parent),
     );
   }
 
@@ -326,7 +336,7 @@ export class PagePuller {
   async plannedNotePath(pageId: string): Promise<string> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const parent = await this.resolveParentPath(page);
-    const name = `${await this.fileNameFor(pageId, this.notionClient.extractTitle(page))}.md`;
+    const name = `${await this.fileNameFor(pageId, this.notionClient.extractTitle(page), parent)}.md`;
     return parent ? `${parent}/${name}` : name;
   }
 
@@ -347,8 +357,8 @@ export class PagePuller {
   } | null> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = await this.fileNameFor(pageId, title);
     const parentPath = await this.resolveParentPath(page);
+    const safeName = await this.fileNameFor(pageId, title, parentPath);
     if (this.excludedCreatePath(parentPath, safeName) !== null) return null;
     const folder = parentPath ? `${parentPath}/${safeName}` : safeName;
     const untrackedIn = (dir: string) =>
@@ -448,9 +458,8 @@ export class PagePuller {
   private async createPulledPage(pageId: string): Promise<PulledCreate> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = await this.fileNameFor(pageId, title);
-
     const parentPath = await this.resolveParentPath(page);
+    const safeName = await this.fileNameFor(pageId, title, parentPath);
     // 뺀 자리에 놓일 페이지는 받지 않는다 — 받은 노트는 목록에서 빠져 push 가 보지 못하고, 사용자가 뺀 폴더에 파일이 생긴다.
     const excluded = this.excludedCreatePath(parentPath, safeName);
     if (excluded !== null) return { path: excluded, excluded: true };
@@ -525,7 +534,9 @@ export class PagePuller {
       }
       // 자연 이름에 있던 다른 노트다 — 예전처럼 id 를 붙인 새 이름으로 받는다.
       this.claimedPaths.delete(pathKey(filePath));
-      filePath = (await this.resolveUniqueFilePath(noteDir, safeName, pageId)).path;
+      // 하위 페이지가 있으면 폴더를 이미 그 이름으로 두었다.
+      const ownName = hasChildPages ? safeName : await this.fileNameFor(pageId, title);
+      filePath = (await this.resolveUniqueFilePath(noteDir, ownName, pageId)).path;
       rendered = await render(filePath);
     } else {
       rendered = await render(filePath);
@@ -1363,7 +1374,7 @@ export class PagePuller {
       const parentPage = await this.notionClient.getPage(parentId);
       const parentTitle = this.notionClient.extractTitle(parentPage);
       const grandparentPath = await this.resolveParentPath(parentPage);
-      const safeName = await this.fileNameFor(parentId, parentTitle);
+      const safeName = await this.fileNameFor(parentId, parentTitle, grandparentPath);
       return grandparentPath ? `${grandparentPath}/${safeName}` : safeName;
     } catch (error) {
       // 이 통합이 볼 수 없는 부모(없음 · 권한 없음)만 볼트 맨 위로 받는다. 일시 오류까지 ""로 바꾸면 노트가
