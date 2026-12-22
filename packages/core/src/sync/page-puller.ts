@@ -46,7 +46,12 @@ import { stripMarkdownExtension } from "../utils/markdown-path.js";
 import { resolvePullConflict, sameNoteContent } from "./conflict-detector.js";
 import type { DatabaseDiscovery } from "./database-discovery.js";
 import type { DatabaseSyncer, PlannedResolution } from "./database-syncer.js";
-import { childFolderOf, folderNoteOf, isFolderRecord } from "./folder-container.js";
+import {
+  childFolderOf,
+  folderNoteOf,
+  isFolderRecord,
+  isFolderNotePath,
+} from "./folder-container.js";
 import type { FolderPlacement } from "./folder-placement.js";
 import { uploadedFileNameFromUrl, type ImageHandler } from "./image-handler.js";
 import { PageDecorations } from "./page-decorations.js";
@@ -767,10 +772,16 @@ export class PagePuller {
     // 받은 원격이 지난 사본 그대로인지 내용으로 가른다 — push 와 같은 규칙(N-05). 렌더한 글이
     // 달라도 받을 것이 없으면, 그 사이 로컬 편집을 충돌로 올리지 않는다. 사라진 파일은 되살린다.
     // 이 도구가 이 노트를 쓰다 끊긴 원격도 받을 것이 없다 — 노트는 그때 보내던 글 그대로라 push 가 마저 올린다.
+    const sameRemote =
+      localExists && (await this.drift.unchangedSinceSync(record, page, rendered.bodyFingerprint));
+    // 같은 분 안이라 확인하러 읽었을 뿐이고 그대로다 — 노트를 받은 모양으로 다시 쓰지 않는다(행은 unverifiedRowUnchanged).
+    // 수정 시각이 바뀐 페이지는 본문이 같아도 자식 링크가 늘었을 수 있어 받는다. 폴더 노트는 같은 분 안에도 그렇다.
+    if (sameRemote && change.unverified === true && !isFolderNotePath(record.obsidianPath)) {
+      this.observation.record(record.id, page, rendered.bodyFingerprint);
+      return { action: "unchanged", path: record.obsidianPath };
+    }
     const remoteUnchanged =
-      localExists &&
-      ((await this.drift.unchangedSinceSync(record, page, rendered.bodyFingerprint)) ||
-        this.drift.interruptedOwnWrite(record, page, localContent));
+      localExists && (sameRemote || this.drift.interruptedOwnWrite(record, page, localContent));
 
     const resolution = resolvePullConflict({
       record,
