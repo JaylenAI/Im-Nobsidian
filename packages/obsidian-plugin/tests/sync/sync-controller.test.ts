@@ -252,6 +252,26 @@ describe("SyncController", () => {
       );
     });
 
+    it("개수 한도를 넘어 올리지 않은 속성을 알린다", async () => {
+      mock.push.mockResolvedValue({
+        created: 0,
+        updated: 1,
+        deleted: 0,
+        failed: [],
+        duration: 0,
+        overLimitSkipped: [
+          { path: "db/행.md", properties: [{ name: "담당", limit: 1, given: 2 }] },
+        ],
+      });
+      const { hooks, onNotice } = createHooks();
+      await makeController(mock, hooks).push();
+
+      expect(onNotice).toHaveBeenCalledWith(
+        "Im-Nobsidian: Notion 이 받는 개수를 넘은 속성은 올리지 않았습니다 — 노트에서 줄이면 올립니다: 담당(1개까지) (노트 1개)",
+        expect.any(Number),
+      );
+    });
+
     it("볼트에서 바꾼 속성 이름을 Notion 열에 옮긴 것을 Push 때 알린다 (ADR-045)", async () => {
       mock.push.mockResolvedValue({
         created: 0,

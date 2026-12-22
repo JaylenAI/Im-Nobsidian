@@ -158,6 +158,15 @@ describe("--json 출력 계약", () => {
     expect(stdoutJson(write)).toMatchObject({ readOnlySkipped: [] });
   });
 
+  it("push: 개수 한도를 넘어 올리지 않은 속성을 싣는다", async () => {
+    const overLimitSkipped = [
+      { path: "db/가.md", properties: [{ name: "담당", limit: 1, given: 2 }] },
+    ];
+    mockPush.mockResolvedValueOnce({ ...pushResult, overLimitSkipped });
+    await run(pushCommand, "push", "--json");
+    expect(stdoutJson(write)).toMatchObject({ churn: 3, overLimitSkipped });
+  });
+
   it("push: 볼트에서 바꾼 속성 이름을 싣고 churn 에 센다 — 없으면 빈 목록 (ADR-045)", async () => {
     const renamedProperties = [{ folder: "할 일", from: "점수", to: "점수표" }];
     mockPush.mockResolvedValueOnce({ ...pushResult, renamedProperties });

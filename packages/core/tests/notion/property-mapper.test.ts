@@ -830,3 +830,39 @@ describe("PropertyMapper", () => {
     });
   });
 });
+
+describe("사람 속성 — Notion 에 이미 있는 사람 · 그룹은 그 id 로", () => {
+  const remote = {
+    담당: {
+      type: "people",
+      people: [
+        { object: "user", id: "u-1", name: "가" },
+        { object: "user", id: "guest-1", name: "손님" },
+        { object: "group", id: "g-1", name: "디자인팀" },
+      ],
+    },
+  };
+  const changeTo = (names: string[]) => {
+    const mapper = new PropertyMapper();
+    mapper.loadSchema({ 담당: { id: "p", type: "people" } } as never);
+    mapper.setPeopleResolver((name) => ({ 가: "u-1", 나: "u-2" })[name] ?? null);
+    return mapper.toNotionPropertyChanges({ changed: { 담당: names }, cleared: [] }, null, {
+      remote,
+    });
+  };
+
+  it("사람을 더해도 손님과 그룹을 잃지 않는다", () => {
+    expect(changeTo(["가", "손님", "디자인팀", "나"]).properties.담당).toEqual({
+      people: [
+        { object: "user", id: "u-1" },
+        { object: "user", id: "guest-1" },
+        { object: "group", id: "g-1" },
+        { object: "user", id: "u-2" },
+      ],
+    });
+  });
+
+  it("Notion 에 없는 모르는 이름이 섞이면 보내지 않는다", () => {
+    expect(changeTo(["가", "모르는 사람"])).toMatchObject({ properties: {}, skipped: ["담당"] });
+  });
+});
