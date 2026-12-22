@@ -98,7 +98,7 @@ type MetaClient = Pick<
  */
 export function hasLocalOnlyForm(note: string): boolean {
   // frontmatter 의 한 줄 목록(`tags: [a, b]`) — 받으면 줄마다 쓴다.
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(note)?.[1];
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(note)?.[1];
   if (frontmatter !== undefined && /^[^\s:#][^:\n]*:[\t ]*\[/m.test(frontmatter)) return true;
   let found = false;
   mapOutsideCodeFences(note, (segment) => {
@@ -110,7 +110,7 @@ export function hasLocalOnlyForm(note: string): boolean {
 
 /** frontmatter 가 있는 노트. */
 function hasFrontmatter(note: string): boolean {
-  return /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/.test(note);
+  return /^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.test(note);
 }
 
 /** 코드 밖 글에 받으면 바뀌는 표기 — 주석, 콜아웃 접힘 · 별칭, `<details>` · `<mark>`. */

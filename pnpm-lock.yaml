@@ -102,6 +102,9 @@ importers:
       gray-matter:
         specifier: ^4.0.0
         version: 4.0.3
+      js-yaml:
+        specifier: ^3.14.2
+        version: 3.14.2
       zod:
         specifier: ^3.23.0
         version: 3.25.76
@@ -109,6 +112,9 @@ importers:
       '@types/better-sqlite3':
         specifier: ^7.6.0
         version: 7.6.13
+      '@types/js-yaml':
+        specifier: ^3.12.10
+        version: 3.12.10
       fast-check:
         specifier: ^4.11.0
         version: 4.11.0
@@ -1145,6 +1151,9 @@ packages:
 
   '@types/estree@1.0.9':
     resolution: {integrity: sha512-GhdPgy1el4/ImP05X05Uw4cw2/M93BCUmnEvWZNStlCzEKME4Fkk+YpoA5OiHNQmoS7Cafb8Xa3Pya8m1Qrzeg==}
+
+  '@types/js-yaml@3.12.10':
+    resolution: {integrity: sha512-/Mtaq/wf+HxXpvhzFYzrzCqNRcA958sW++7JOFC8nPrZcvfi/TrzOaaGbvt27ltJB2NQbHVAg5a1wUCsyMH7NA==}
 
   '@types/json-schema@7.0.15':
     resolution: {integrity: sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==}
@@ -3778,6 +3787,8 @@ snapshots:
   '@types/estree@1.0.8': {}
 
   '@types/estree@1.0.9': {}
+
+  '@types/js-yaml@3.12.10': {}
 
   '@types/json-schema@7.0.15': {}
 
