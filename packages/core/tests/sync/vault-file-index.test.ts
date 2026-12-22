@@ -31,7 +31,7 @@ describe("VaultFileIndex", () => {
       ]),
     );
 
-    expect(await index.find("그림.png", "노트")).toEqual([
+    expect(await index.find("그림.png", "노트/글.md")).toEqual([
       "노트/그림.png",
       "노트/attachments/그림.png",
       "a/그림.png",
@@ -72,7 +72,7 @@ describe("VaultFileIndex", () => {
 });
 
 describe("ImageHandler — 세 곳에 없는 첨부", () => {
-  it("다른 폴더의 파일을 이름으로 찾아 올린다 — 세 곳에서 찾으면 볼트를 훑지 않는다", async () => {
+  it("다른 폴더의 파일을 이름으로 찾아 올린다 — 목록에 없는 파일은 노트 폴더에서 찾는다", async () => {
     const vaultFs = vaultWith(["icons/아이콘.png", "proj/옆.png"]);
     (vaultFs.readBinary as ReturnType<typeof vi.fn>).mockImplementation(async (p: string) => {
       if (p === "icons/아이콘.png" || p === "proj/옆.png") return Buffer.from("png");
@@ -84,10 +84,46 @@ describe("ImageHandler — 세 곳에 없는 첨부", () => {
     const handler = new ImageHandler(vaultFs, "attachments", notion);
 
     expect((await handler.uploadLocalImage("옆.png", "proj")).localPath).toBe("proj/옆.png");
-    expect(vaultFs.listNonMarkdownFiles).not.toHaveBeenCalled();
     expect((await handler.uploadLocalImage("아이콘.png", "proj")).localPath).toBe(
       "icons/아이콘.png",
     );
     await expect(handler.uploadLocalImage("없음.png", "proj")).rejects.toThrow("ENOENT");
+  });
+
+  it("이름이 같은 첨부는 Obsidian 이 여는 것을 올린다(ADR-076)", async () => {
+    const paths = ["그림.png", "a/그림.png", "a/img/그림.png", "b/그림.png"];
+    const vaultFs = vaultWith(paths);
+    (vaultFs.readBinary as ReturnType<typeof vi.fn>).mockImplementation(async (p: string) => {
+      if (paths.includes(p)) return Buffer.from(p);
+      throw new Error(`ENOENT ${p}`);
+    });
+    const notion = { uploadFile: vi.fn().mockResolvedValue("id") } as unknown as NotionClient;
+    const picked = async (link: string, noteFolder?: string, connection?: string) => {
+      const options = undefined;
+      const handler = new ImageHandler(
+        vaultFs,
+        "attachments",
+        notion,
+        undefined,
+        options,
+        undefined,
+        connection,
+      );
+      return (await handler.uploadLocalImage(link, noteFolder)).localPath;
+    };
+
+    // 볼트 맨 위의 그 경로가 노트 옆보다 먼저다
+    expect(await picked("그림.png", "a")).toBe("그림.png");
+    expect(await picked("./그림.png", "a")).toBe("a/그림.png");
+    expect(await picked("../b/그림.png", "a")).toBe("b/그림.png");
+    expect(await picked("/a/그림.png", "b")).toBe("a/그림.png");
+    expect(await picked("img/그림.png", "b")).toBe("a/img/그림.png");
+    // 볼트 밖 · 없는 상대 경로는 다른 파일로 바꿔 올리지 않는다
+    await expect(picked("../../그림.png", "a")).rejects.toThrow();
+    await expect(picked("./없음/그림.png", "a")).rejects.toThrow("ENOENT");
+    // 볼트의 `일` 폴더만 잇는 연결 — 노트에는 볼트 맨 위 기준으로 적는다
+    expect(await picked("일/a/그림.png", "b", "일")).toBe("a/그림.png");
+    expect(await picked("그림.png", "b", "일")).toBe("b/그림.png");
+    expect(await picked("../a/그림.png", "b", "일")).toBe("a/그림.png");
   });
 });
