@@ -17,7 +17,6 @@ import { BlankLineCollapser } from "./pre-processors/blank-line-collapser.js";
 import { HeadingMarkerLifter } from "./pre-processors/heading-marker-lifter.js";
 import { LargeFileLinkStripper } from "./pre-processors/large-file-link-stripper.js";
 import { MentionToWikilink } from "./post-processors/mention-to-wikilink.js";
-import { EscapeNormalizer } from "./post-processors/escape-normalizer.js";
 import { HighlightRestorer } from "./post-processors/highlight-restorer.js";
 import { TableAlignmentRestorer } from "./post-processors/table-alignment-restorer.js";
 import { CodeLanguageRestorer } from "./post-processors/code-language-restorer.js";
@@ -59,7 +58,6 @@ export function createDefaultPipeline(options?: PipelineOptions): ConversionPipe
   pipeline.registerPreProcessor(new BlankLineCollapser());
   pipeline.registerPreProcessor(new PreserveMarkerCollector());
 
-  pipeline.registerPostProcessor(new EscapeNormalizer());
   pipeline.registerPostProcessor(new PropertiesTableRestorer());
   pipeline.registerPostProcessor(new LocalImageRestorer());
   pipeline.registerPostProcessor(new HighlightRestorer());

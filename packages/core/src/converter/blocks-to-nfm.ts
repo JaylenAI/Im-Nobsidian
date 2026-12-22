@@ -19,6 +19,7 @@
  * 블록 API 가 주지 않아 옮기지 못하는 것: 표의 열 너비(`<colgroup>`) · 행 색, 날짜 멘션의 지역 시간대 이름
  * (오프셋에서 다시 짓는다), 탭의 제목.
  */
+import { codeLineSpan } from "./inline-forms.js";
 import { compactNotionId } from "../utils/id.js";
 import { blockDateAttrs } from "./mention.js";
 import { nfmAttrString } from "./nfm-attrs.js";
@@ -253,10 +254,15 @@ function breakLines(text: string): string {
 export function richTextToNfm(items: readonly RichTextItem[] | undefined): string {
   let out = "";
   let run: { key: string; item: RichTextItem; text: string } | null = null;
+  const append = (piece: string) => {
+    // 링크 앞의 느낌표는 글자다 — 그대로 두면 링크가 그림이 된다.
+    if (piece.startsWith("[") && out.endsWith("!")) out = `${out.slice(0, -1)}\\!`;
+    out += piece;
+  };
   const flush = () => {
     if (run) {
       const code = run.item.annotations?.code === true;
-      out += decorate(run.item, code ? breakLines(run.text) : escapeText(run.text), code);
+      append(decorate(run.item, code ? breakLines(run.text) : escapeText(run.text), code));
     }
     run = null;
   };
@@ -264,7 +270,7 @@ export function richTextToNfm(items: readonly RichTextItem[] | undefined): strin
     if (item.type !== "text") {
       flush();
       const inner = inlineOf(item);
-      out += inner === "" ? "" : decorate(item, inner, false);
+      append(inner === "" ? "" : decorate(item, inner, false));
       continue;
     }
     const content = item.text?.content ?? item.plain_text ?? "";
@@ -330,7 +336,7 @@ function linkOf(item: RichTextItem): string | null {
 /** 서식을 입힌다 — 안쪽부터 코드 · 취소선 · 기울임 · 굵게 · 링크 · span(색 · 밑줄). */
 function decorate(item: RichTextItem, inner: string, code: boolean): string {
   const a = annotationsOf(item);
-  let out = code ? `\`${inner}\`` : inner;
+  let out = code ? codeLineSpan(inner) : inner;
   if (a.strikethrough) out = `~~${out}~~`;
   if (a.italic) out = `*${out}*`;
   if (a.bold) out = `**${out}**`;

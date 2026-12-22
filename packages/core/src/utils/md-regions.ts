@@ -375,13 +375,25 @@ export function nextCodeSpan(content: string, from: number): readonly [number, n
     }
     let run = 1;
     while (content[i + run] === "`") run += 1;
-    const close = content.indexOf("`".repeat(run), i + run);
+    const close = closingBackticks(content, i + run, run);
     if (close !== -1 && !BLANK_LINE_RE.test(content.slice(i + run, close))) {
       return [i, close + run] as const;
     }
     i = content.indexOf("`", i + run);
   }
   return null;
+}
+
+/** 여는 쪽과 «같은 수» 의 이어진 백틱 — `` ` ``` ` `` 의 가운데 세 개는 닫지 않는다(CommonMark). */
+function closingBackticks(content: string, from: number, run: number): number {
+  let i = content.indexOf("`", from);
+  while (i !== -1) {
+    let end = i + 1;
+    while (content[end] === "`") end += 1;
+    if (end - i === run) return i;
+    i = content.indexOf("`", end);
+  }
+  return -1;
 }
 
 /** `i` 의 글자가 백슬래시로 escape 됐는가 — 앞의 백슬래시가 홀수 개. */

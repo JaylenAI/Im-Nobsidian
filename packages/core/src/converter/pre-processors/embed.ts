@@ -15,6 +15,9 @@ import {
 import { encodeMarkerTarget } from "../marker-url.js";
 import { mediaLabel } from "../media-labels.js";
 import { CALLOUT_HEAD_LINE_RE, pushContainerKind } from "../container-head.js";
+import { splitContainerPrefix } from "../container-indent.js";
+import { splitLinkedEmbeds } from "../inline-forms.js";
+import { getLogger } from "../../utils/logger.js";
 import { LookbehindRegExp } from "../../utils/lookbehind.js";
 
 /**
@@ -33,7 +36,7 @@ const QUOTE_PREFIX_RE = /^[ \t]*(?:>[ \t]*)+/;
 /** 줄머리 들여쓰기. */
 const LEADING_SPACE_RE = /^[ \t]*/;
 /** 콜아웃 · 토글 머리 줄의 세 토막 — 인용 접두 · `[!종류]`(접기 표시 포함) · 제목. */
-const HEAD_LINE_PARTS_RE = /^([ \t]*(?:>[ \t]*)+)(\[![^\]\s]+\][-+]?)(.*)$/;
+const HEAD_LINE_PARTS_RE = /^([ \t]*(?:>[ \t]*)+)(\[![^\][\s]+\][-+]?)(.*)$/;
 /** 제목 속 임베드 — 앞 가로 공백까지. */
 const TITLE_EMBED_RE = /[ \t]*!\[\[([^[\]]+)\]\]/g;
 const MARKDOWN_IMAGE_REGEX = /!\[([^\]]*)\]\(([^)]+)\)/g;
@@ -59,7 +62,9 @@ export class EmbedResolver implements Processor {
     const images: ImageReference[] = input.metadata.images ? [...input.metadata.images] : [];
     const isPush = input.context.direction === "push";
 
-    const source = isPush ? lowerHeadEmbeds(dropStrayMediaMarkers(input.content)) : input.content;
+    const source = isPush
+      ? lowerHeadEmbeds(unwrapLinkedEmbeds(dropStrayMediaMarkers(input.content)))
+      : input.content;
     // 코드 펜스 · 인라인 코드 안은 건너뛴다(S-18) — 임베드 문법을 보여 주는 글이고, Obsidian 도
     // 임베드로 그리지 않는다. 예전에는 여기서도 자리표시자로 바꿨다. 펜스 안이면 Notion 의 코드에
     // `> 📎 …` 가 보였고, 인라인 코드는 둘로 쪼개져 그 사이에 자리표시자 줄이 들어갔다 — 다시
@@ -97,6 +102,13 @@ export class EmbedResolver implements Processor {
         // 자리표시자를 자기 줄로 떼어 낼지는 줄 전체를 보고 정한다 — 조각이 아니라 원문 기준이다.
         // 인라인 코드 뒤의 임베드는 조각의 맨 앞이지만 줄의 맨 앞이 아니다.
         const span = { offset: base + offset, length: match.length, whole: source, lead, trail };
+        // 표 칸에는 블록이 들어가지 못한다 — 떼어 내면 표가 그 행에서 갈린다. 글자 그대로 보낸다.
+        if (isPush && isLocalMedia(target) && inTableRow(source, span.offset)) {
+          getLogger().warn(
+            `[Im-Nobsidian] Notion 표의 칸에는 첨부를 넣을 수 없어 글자로 올림: ${stripAlias(target)}`,
+          );
+          return match;
+        }
         if (isImageFile(target)) {
           images.push({ url: target, localPath: stripAlias(target), isExternal: false });
           if (isPush && isLocalMedia(target)) {
@@ -148,6 +160,24 @@ export class EmbedResolver implements Processor {
       },
     );
   }
+}
+
+/** 링크로 감싼 첨부를 첨부와 링크로 — 표의 줄과 코드 속은 그대로 둔다. */
+function unwrapLinkedEmbeds(content: string): string {
+  if (!content.includes("[![[")) return content;
+  return mapOutsideCodeFences(content, (block, base) =>
+    mapOutsideInlineCode(block, (segment, inner) =>
+      splitLinkedEmbeds(segment, (offset) => inTableRow(content, base + inner + offset)),
+    ),
+  );
+}
+
+/** 그 자리의 줄이 파이프로 시작하고 끝나는 표 행인가. */
+function inTableRow(content: string, at: number): boolean {
+  const start = content.lastIndexOf("\n", at - 1) + 1;
+  const end = content.indexOf("\n", at);
+  const body = splitContainerPrefix(content.slice(start, end === -1 ? undefined : end)).body.trim();
+  return body.length > 1 && body.startsWith("|") && body.endsWith("|");
 }
 
 /**
@@ -461,7 +491,8 @@ function isAttachmentFile(target: string): boolean {
 }
 
 function isVideoUrl(url: string): boolean {
-  return VIDEO_HOSTS.some((host) => url.includes(host));
+  // `https://img.youtube.com/vi/…/0.jpg` 는 동영상이 아니라 미리보기 그림이다.
+  return !isImageFile(url.replace(/[?#].*$/, "")) && VIDEO_HOSTS.some((host) => url.includes(host));
 }
 
 function isExternalUrl(url: string): boolean {

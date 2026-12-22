@@ -67,7 +67,7 @@ const BLOCK_LINE_RE = new RegExp(
 
 const QUOTE_LINE_RE = /^([ \t]*)>/;
 /** 콜아웃 · 토글 머리 — `>` 를 뗀 줄. */
-const CALLOUT_HEAD_RE = /^\s*\[![^\]]*\]/;
+const CALLOUT_HEAD_RE = /^\s*\[![^\][]*\]/;
 const MEDIA_LINE_RE = new RegExp(`^[ \\t]*${MEDIA_PLACEHOLDER_HEAD}`);
 const BR_RE = /<br\s*\/?>/;
 
@@ -238,7 +238,7 @@ function closeOf(lines: readonly string[], kinds: readonly string[], open: numbe
 
 // ─── pull ───
 
-const NFM_QUOTE_RE = /^([\t ]*)>(?: (?!\[!)(.*)|)$/;
+const NFM_QUOTE_RE = /^([\t ]*)>(?: (?!\[!(?!\[))(.*)|)$/;
 
 /** pull — 자식을 가진 인용을 `<callout quote="true">` 로. 자식이 없는 인용은 {@link splitQuoteBlocks} 가 편다. */
 export function quotesToCallouts(nfm: string): string {

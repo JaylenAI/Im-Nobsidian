@@ -82,7 +82,7 @@ type BlockKind = "list" | "quote" | "table" | "footnote" | "fence" | "math" | "o
  */
 const LIST_ITEM_RE = new RegExp(String.raw`^[ \t]*${LIST_MARKER_SOURCE}(?:\s|$)`);
 const QUOTE_RE = /^[ \t]*>/;
-const CALLOUT_START_RE = /^[ \t]*>\s*\[![^\]]*\]/;
+const CALLOUT_START_RE = /^[ \t]*>\s*\[![^\][]*\]/;
 const TABLE_ROW_RE = /^[ \t]*\|/;
 const BRAND_MARKER_LINE_RE = new RegExp(`^[ \\t]*%%\\s*${MARKER_BRAND}:`);
 const TABS_OPEN_RE = /^[ \t]*<tabs>\s*$/;

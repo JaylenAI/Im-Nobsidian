@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { FootnoteGuard } from "../../src/converter/pre-processors/footnote-guard.js";
-import { EscapeNormalizer } from "../../src/converter/post-processors/escape-normalizer.js";
+import { normalizeEscapes } from "../../src/converter/post-processors/escape-normalizer.js";
 import type { ProcessorInput } from "../../src/types/convert.js";
 
 const pushContext = {
@@ -15,10 +15,7 @@ function push(content: string) {
   return new FootnoteGuard().process(input).content;
 }
 
-function pull(content: string) {
-  const input: ProcessorInput = { content, metadata: {}, context: pullContext };
-  return new EscapeNormalizer().process(input).content;
-}
+const pull = normalizeEscapes;
 
 describe("FootnoteGuard (F25 push)", () => {
   it("각주 참조·정의를 이스케이프해 remark 참조링크 오인을 차단", () => {
@@ -43,7 +40,7 @@ describe("FootnoteGuard (F25 push)", () => {
   });
 });
 
-describe("EscapeNormalizer (F25·F27·F30 pull)", () => {
+describe("normalizeEscapes (F25·F27·F30 pull)", () => {
   it("notion-to-md 의 \\[^1\\] 를 [^1] 로 복원", () => {
     expect(pull("본문\\[^1\\] 계속")).toBe("본문[^1] 계속");
   });
@@ -61,11 +58,6 @@ describe("EscapeNormalizer (F25·F27·F30 pull)", () => {
   it("코드 펜스 안 이스케이프는 보존", () => {
     const content = "```\na\\:b\n```";
     expect(pull(content)).toBe(content);
-  });
-
-  it("push 방향에서는 무동작", () => {
-    const input: ProcessorInput = { content: "a\\:b", metadata: {}, context: pushContext };
-    expect(new EscapeNormalizer().process(input).content).toBe("a\\:b");
   });
 
   it("왕복: guard → (notion 무변형 가정) → normalizer 가 원문 복원", () => {

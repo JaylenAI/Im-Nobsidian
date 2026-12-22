@@ -103,7 +103,7 @@ function withoutPrefix(line: string, prefix: string): string | null {
 const DOUBLE_DOLLAR_RE = new LookbehindRegExp(/\$\$(?!\$)/g, undefined, notAfter(/[\\$]/));
 /** 제 줄의 `$$` — 줄머리 · 목록 표지 · 콜아웃 머리(`[!note]`) 뒤에 `$$` 만 있다. 블록 수식의 경계다. */
 const OWN_LINE_DOLLARS_RE = new RegExp(
-  String.raw`^(?:[ \t]*>)*[ \t]*(?:\[![^\]]*\][+-]?[ \t]*|${LIST_MARKER_SOURCE}[ \t]+)?\$\$[ \t]*$`,
+  String.raw`^(?:[ \t]*>)*[ \t]*(?:\[![^\][]*\][+-]?[ \t]*|${LIST_MARKER_SOURCE}[ \t]+)?\$\$[ \t]*$`,
 );
 
 /** 코드 밖 줄마다 {@link settleLineDollars}. */

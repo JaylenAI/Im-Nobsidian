@@ -5,6 +5,7 @@ import { alignNoteLines } from "./comments.js";
 import { continuesListParagraph } from "./lazy-continuation.js";
 import { bookmarkLinks } from "./bookmark.js";
 import { meetingNotesText } from "./meeting-notes.js";
+import { keepLocalCode } from "./old-code.js";
 import { keepLocalQuotes } from "./old-quotes.js";
 import { CONTAINER_TAG_RULE, lintRenderedMarkdown } from "../audit/render.js";
 
@@ -29,7 +30,8 @@ import { CONTAINER_TAG_RULE, lintRenderedMarkdown } from "../audit/render.js";
  * Obsidian 에서 깨져 보이는 줄({@link brokenLines})이 다를 때도 받은 글을 쓴다.
  * 회의록 콜아웃의 글({@link meetingNotesText})은 보내지 않아 보낼 꼴이 늘 같다 — 다르면 Notion 의 글(받은 글)을 쓴다.
  *
- * 예전 push 가 조각낸 인용은 먼저 로컬 인용으로 바꿔 놓고 견준다({@link keepLocalQuotes}).
+ * 예전 push 가 조각낸 인용({@link keepLocalQuotes})과 바꿔 올린 인라인 코드({@link keepLocalCode})는 먼저 로컬
+ * 표기로 바꿔 놓고 견준다.
  *
  * @param sent 노트를 push 가 보낼 꼴로 — 같은 꼴이면 Notion 에서 같다.
  */
@@ -42,7 +44,7 @@ export function restoreLocalForm(
     `${sentForm(note)}\n${misreadLines(note)}\n${bookmarkLinks(note)}\n${brokenLines(note)}\n${meetingNotesText(note)}`;
   // 받은 글은 LF 다 — CRLF 노트도 받으면 LF 로 쓰인다.
   const note = received.includes("\r") ? local : local.replace(/\r\n/g, "\n");
-  const pulled = keepLocalQuotes(received, note, sentForm);
+  const pulled = keepLocalCode(keepLocalQuotes(received, note, sentForm), note);
   if (note === pulled) return pulled;
 
   const target = sent(pulled);
