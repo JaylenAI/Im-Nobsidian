@@ -17,7 +17,8 @@ const MASK_BASE = 0x10e000;
 const PUNCT_RE = /\\(?!\\*\|)|[!-/:-@[\]^_`{}~]/g;
 const MASKED_RE = /[\u{10e021}-\u{10e07e}]/gu;
 
-const mask = (code: string): string =>
+/** 코드 글 하나의 문장부호를 자리표로 — {@link unmaskCode} 가 되돌린다. */
+export const maskText = (code: string): string =>
   code.replace(PUNCT_RE, (ch) => String.fromCodePoint(MASK_BASE + ch.charCodeAt(0)));
 
 /** 코드 펜스 안 · 인라인 코드의 문장부호를 자리표로. */
@@ -27,7 +28,7 @@ export function maskCode(content: string): string {
   for (const { open, code } of scanCodeFences(content)) {
     code.forEach((text, k) => {
       const line = lines[open + 1 + k]!;
-      lines[open + 1 + k] = line.slice(0, line.length - text.length) + mask(text);
+      lines[open + 1 + k] = line.slice(0, line.length - text.length) + maskText(text);
     });
   }
   return mapOutsideCodeFences(lines.join("\n"), maskInlineCode);
@@ -39,7 +40,7 @@ function maskInlineCode(text: string): string {
   for (let span = nextCodeSpan(text, 0); span; span = nextCodeSpan(text, span[1])) {
     const [start, end] = span;
     const ticks = /^`+/.exec(text.slice(start))![0].length;
-    out += text.slice(from, start + ticks) + mask(text.slice(start + ticks, end - ticks));
+    out += text.slice(from, start + ticks) + maskText(text.slice(start + ticks, end - ticks));
     from = end - ticks;
   }
   return out + text.slice(from);

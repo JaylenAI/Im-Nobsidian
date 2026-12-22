@@ -85,7 +85,12 @@ function continuesLazily(previous: QuotedLine, line: QuotedLine): boolean {
   if (previous.body === "" || NOT_PARAGRAPH_RE.test(previous.body)) return false;
   if (previous.quote === line.quote) {
     const inList = LIST_ITEM_RE.test(previous.body) || previous.indent !== "";
-    return inList && line.indent === "";
+    if (inList && line.indent === "") return true;
+    // 더 깊은 항목 뒤의 얕은 자식 글 — 맨 바깥 목록과 같다(C3).
+    return continuesListParagraph(
+      `${previous.indent}${previous.body}`,
+      `${line.indent}${line.body}`,
+    );
   }
   return depth(previous.quote) > depth(line.quote) && previous.quote.startsWith(line.quote);
 }
