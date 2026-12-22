@@ -1,3 +1,4 @@
+import { mapLocalLinks } from "../converter/markdown-links.js";
 import { createHash } from "node:crypto";
 import { isCalloutAlias } from "../converter/callout-types.js";
 import { isNotionObjectNotFound, type NotionClient } from "../notion/client.js";
@@ -116,6 +117,13 @@ function hasFrontmatter(note: string): boolean {
 /** 코드 밖 글에 받으면 바뀌는 표기 — 주석, 콜아웃 접힘 · 별칭, `<details>` · `<mark>`. */
 function localOnlyIn(text: string): boolean {
   if (/%%|<!--|<details[\s>]|<mark[\s>]/.test(text)) return true;
+  // 마크다운 링크 · 그림(ADR-076) — 받으면 위키링크 · 위키 임베드가 된다.
+  let localLink = false;
+  mapLocalLinks(text, () => {
+    localLink = true;
+    return null;
+  });
+  if (localLink) return true;
   for (const m of text.matchAll(/^[\t ]*(?:>[\t ]*)+\[!([^\]\n]+)\]([+-]?)/gm)) {
     if (m[2] || isCalloutAlias(m[1]!.trim())) return true;
   }

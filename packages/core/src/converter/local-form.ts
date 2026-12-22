@@ -52,7 +52,7 @@ export function restoreLocalForm(
   // 구분선으로 시작하는 본문 앞의 빈 줄(`FrontmatterGenerator`)은 지우지 않는다 — 지우면 그 아래 글이 속성이 된다.
   const guarded = (text: string, form = sent(text)) => `${opensAsFrontmatter(text)}\n${form}`;
 
-  const { slots, spots } = alignBlocks(splitBlocks(note), splitBlocks(pulled));
+  const { slots, spots } = alignBlocks(splitBlocks(note), splitBlocks(pulled), sentForm);
   const lines = Math.max(note.split("\n").length, pulled.split("\n").length);
   const limit = Math.min(TRIAL_LIMIT, Math.floor(TRIAL_LINE_LIMIT / lines));
   const trial = new Trial(guarded, guarded(pulled, target), slots, limit - 2);
@@ -176,7 +176,11 @@ interface Spot {
  * 받은 노트를 자리(slot)로 — 같은 블록, 그 앞의 빈 줄, 다른 블록 묶음, 끝. 자리는 처음에 받은 글이고,
  * 로컬 글과 다른 자리마다 넣어 볼 로컬 글(spot)을 단다.
  */
-function alignBlocks(local: Blocks, pulled: Blocks): { slots: string[][]; spots: Spot[] } {
+function alignBlocks(
+  local: Blocks,
+  pulled: Blocks,
+  sentForm: (note: string) => string,
+): { slots: string[][]; spots: Spot[] } {
   const slots: string[][] = [];
   const spots: Spot[] = [];
   const offer = (
@@ -200,12 +204,38 @@ function alignBlocks(local: Blocks, pulled: Blocks): { slots: string[][]; spots:
       slots.push([...p[j]!.lines]);
     },
     (i, nextI, j, nextJ) => {
-      const run = { local: l.slice(i, nextI), pulled: p.slice(j, nextJ) };
-      offer(linesOf(run.pulled), linesOf(run.local), run);
+      const own = l.slice(i, nextI);
+      const theirs = p.slice(j, nextJ);
+      const offerRun = (local: readonly Block[], pulled: readonly Block[]) =>
+        offer(linesOf(pulled), linesOf(local), { local, pulled });
+      // 블록 수가 다르면 앞에서부터 짝지을 수 없다 — 보낼 꼴이 같은 블록끼리 먼저 짝짓는다.
+      const keys =
+        own.length !== theirs.length && own.length > 0 && theirs.length > 0
+          ? blockKeys([...own, ...theirs], sentForm)
+          : null;
+      if (!keys) return offerRun(own, theirs);
+      forEachRun(
+        keys.slice(0, own.length),
+        keys.slice(own.length),
+        (a, b) => offerRun([own[a]!], [theirs[b]!]),
+        (a, nextA, b, nextB) => offerRun(own.slice(a, nextA), theirs.slice(b, nextB)),
+      );
     },
   );
   offer(pulled.tail, local.tail);
   return { slots, spots };
+}
+
+/** 견줄 블록 사이에 두는 문단 — 보낼 꼴을 블록마다 가른다. */
+const BLOCK_SEPARATOR = "imnblockbreak";
+
+/** 블록마다 보낼 꼴 — 한 번에 보내 보고 가른다. 갈리지 않으면 null. 글이 없는 블록은 서로 짝짓지 않는다. */
+function blockKeys(blocks: readonly Block[], sentForm: (note: string) => string): string[] | null {
+  const between = `\n\n${BLOCK_SEPARATOR}\n\n`;
+  const note = between + blocks.map((block) => block.text).join(between) + between;
+  const keys = sentForm(note).split(BLOCK_SEPARATOR).slice(1, -1);
+  if (keys.length !== blocks.length) return null;
+  return keys.map((key, i) => (/^(?:\\n|\s)*$/.test(key) ? `empty ${i}` : key));
 }
 
 /**
