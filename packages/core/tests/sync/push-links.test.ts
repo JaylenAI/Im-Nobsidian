@@ -108,6 +108,8 @@ describe("push 의 링크 (Phase 3)", () => {
       // Notion 에는 북마크 하나만 남아 있다 — 다른 하나는 Notion 에서 지웠다.
       notion.pages.get(db.getByPath("노트.md")!.notionPageId!)!.body =
         `처음\n<unknown url="${kept}" alt="bookmark"/>\n`;
+      // 지문을 적지 않던 판이 만든 노트다 — 지문이 있으면 pull 을 먼저 하라며 거절한다.
+      db.setNotionBodyFingerprint(db.getByPath("노트.md")!.id, null);
 
       vault.write(
         "노트.md",

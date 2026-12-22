@@ -13,6 +13,9 @@ import {
   type RemoteVerdict,
 } from "./remote-observation.js";
 
+/** 한 실행에서 본문 지문을 받아 두는 새 페이지 수 — 하나에 0.5초쯤 든다(실측 2026-12-22). */
+const CREATE_FINGERPRINTS_PER_RUN = 50;
+
 /**
  * 이번 실행이 원격을 보는 기준(N-05) — push · pull · status 가 시작할 때 정하고, 원격 판정과 관측
  * 기록이 같은 값을 쓴다. 가르는 규칙은 {@link compareRemote} 가 정한다 — 여기는 실행마다 바뀌는
@@ -21,6 +24,8 @@ import {
  * 작업은 한 번에 하나만 돈다(S-09) — 두 실행이 이 기준을 함께 쓰지 않는다.
  */
 export class RunObservation {
+  /** 이번 실행에서 지문을 받은 새 페이지 수. */
+  private createFingerprints = 0;
   private current: ObservationContext = NO_OBSERVATION;
 
   constructor(
@@ -40,6 +45,15 @@ export class RunObservation {
    */
   begin(startTime: number): void {
     this.current = { seenAt: new Date(startTime).toISOString(), botUserId: null };
+    this.createFingerprints = 0;
+  }
+
+  /**
+   * 새로 만든 페이지의 본문 지문을 받아 둘까 — 요청이 페이지마다 하나 는다. 처음 볼트를 통째로 올리는 실행이 두 배로
+   * 느려지지 않게 {@link CREATE_FINGERPRINTS_PER_RUN} 개까지만이다. 그 밖의 새 페이지는 봇 규칙으로 가른다(ADR-017).
+   */
+  takeCreateFingerprint(): boolean {
+    return this.createFingerprints++ < CREATE_FINGERPRINTS_PER_RUN;
   }
 
   /** 이 토큰의 봇 id 를 받아 둔다. 받지 못하면 봇 규칙 없이 간다 — 내용으로 한 번 더 확인할 뿐이다. */
