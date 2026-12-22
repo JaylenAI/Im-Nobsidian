@@ -32,6 +32,7 @@ import { PropertyMapper, RANGE_END_SUFFIX } from "../notion/property-mapper.js";
 import type { ImageHandler } from "./image-handler.js";
 import { resolvePullConflict, sameNoteContent } from "./conflict-detector.js";
 import { sameAsPendingLinks } from "../converter/notion-id-links.js";
+import type { PulledLinks } from "./pulled-links.js";
 import type { PullOutcome } from "./pull-outcome.js";
 import { UpdateJournal } from "./update-journal.js";
 import {
@@ -275,6 +276,13 @@ export class DatabaseSyncer {
 
   useLocalForms(forms: LocalForms): void {
     this.localForms = forms;
+  }
+
+  /** 행 본문의 Notion 링크를 받은 자리에서 푸는 것 — 페이지와 같다. */
+  private pulledLinks: PulledLinks | undefined;
+
+  usePulledLinks(links: PulledLinks): void {
+    this.pulledLinks = links;
   }
 
   private get decorations(): PageDecorations {
@@ -1782,6 +1790,7 @@ export class DatabaseSyncer {
       noteFiles.found?.markdown ?? mdResult.markdown,
       page.id,
     );
+    if (this.pulledLinks) markdown = await this.pulledLinks.resolve(markdown, page.id);
     // 이 행이 올린 미디어는 내려받지 않고 원래 임베드로 되돌린다 — 페이지와 같다. 행 id 와
     // 행 경로를 넘겨야 그 행이 올린 것(과 옛 캡션의 파일)을 찾는다.
     markdown = await this.imageHandler.restoreUploadedMedia(

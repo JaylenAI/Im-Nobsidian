@@ -251,4 +251,46 @@ describe("같은 토큰을 쓰는 다른 기기의 같은 분 쓰기", () => {
     expect(await a.sync.pull({ dryRun: true })).toMatchObject({ updated: 0, failed: [] });
     expect(await a.sync.pull()).toMatchObject({ updated: 0, failed: [] });
   });
+
+  it("노트 링크가 든 DB 행은 같은 분 안에 다시 확인해도 바뀐 것으로 세지 않는다", async () => {
+    const a = device();
+    at("10:00:05");
+    a.vault.write("Tasks/하나.md", "본문 [[둘]]\n");
+    a.vault.write("Tasks/둘.md", "글\n");
+    expect(await a.sync.push()).toMatchObject({ created: 2, failed: [] });
+    at("10:00:20");
+    await a.sync.pull();
+    const before = a.vault.read("Tasks/하나.md");
+    expect(before).toContain("[[둘]]");
+    at("10:00:40");
+    expect(await a.sync.pull()).toMatchObject({ updated: 0, conflicts: [], failed: [] });
+    expect(a.vault.read("Tasks/하나.md")).toBe(before);
+  });
+
+  it("노트 링크가 든 DB 행의 다른 줄을 양쪽에서 고치면 합친다", async () => {
+    const a = device();
+    at("10:00:05");
+    a.vault.write("Tasks/하나.md", "첫 줄\n\n본문 [[둘]]\n\n끝 줄\n");
+    a.vault.write("Tasks/둘.md", "글\n");
+    await a.sync.push();
+    at("10:00:20");
+    await a.sync.pull();
+    at("10:05:00");
+    const page = notion.pages.get(a.db.getByPath("Tasks/하나.md")!.notionPageId!)!;
+    notion.edit(page.id, (row) => {
+      row.body = row.body.replace("끝 줄", "끝 줄 — Notion");
+    });
+    a.vault.write("Tasks/하나.md", a.vault.read("Tasks/하나.md")!.replace("첫 줄", "첫 줄 — 볼트"));
+    at("10:10:00");
+    const sync = new SyncOrchestrator(
+      { ...config(), sync: { ...config().sync, conflictStrategy: "merge" } },
+      a.db,
+      notion.client as never,
+      a.vault.fs(),
+    );
+    expect(await sync.pull()).toMatchObject({ conflicts: [], failed: [] });
+    expect(a.vault.read("Tasks/하나.md")).toContain(
+      "첫 줄 — 볼트\n\n본문 [[둘]]\n\n끝 줄 — Notion",
+    );
+  });
 });
