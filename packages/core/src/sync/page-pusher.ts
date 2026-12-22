@@ -50,6 +50,7 @@ import {
 import { loadPreparedDatabases, setPreparedDatabase } from "./folder-database.js";
 import type { FolderPlacement } from "./folder-placement.js";
 import type { ImageHandler } from "./image-handler.js";
+import { ARCHIVED_KEY, isDecorationKey } from "../notion/decoration-values.js";
 import { PageDecorations } from "./page-decorations.js";
 import { fileUrlOfBlock, notionFileIdOf } from "../utils/notion-file-url.js";
 import {
@@ -1709,9 +1710,11 @@ export class PagePusher {
     dataSourceId?: string | null,
   ): Promise<CreatedPage> {
     const parentSource = dataSourceId ? { dataSourceId } : {};
-    // 아이콘 · 커버는 만든 뒤 따로 보낸다 — 모르는 아이콘 이름이면 Notion 이 요청 전체를 거절한다.
+    // 아이콘 · 커버는 만든 뒤 따로 보낸다 — 모르는 아이콘 이름이면 Notion 이 요청 전체를 거절한다. 보관은 본문을 다
+    // 채운 뒤에 한다(finishCreatedPage).
     const decorate = async (page: PageObjectResponse): Promise<PageObjectResponse> =>
-      (await this.decorations.push(page.id, note.path, note.frontmatter, {})) ?? page;
+      (await this.decorations.push(page.id, note.path, note.frontmatter, {}, ["icon", "cover"])) ??
+      page;
     if (this.config.conversion.preferMarkdownApi !== false) {
       // 새 페이지에는 아무 블록도 없다 — 자리 태그는 모두 Notion 이 거절한다(N6).
       const deferred = deferSyncedReferences(obsidianToNotionEnhanced(markdownContent));
@@ -1787,6 +1790,10 @@ export class PagePusher {
       // 이 변경을 원격 편집으로 본다.
       page = await this.notionClient.getPage(created.page.id);
     }
+    page =
+      (await this.decorations.push(created.page.id, path, conversionResult.properties, {}, [
+        ARCHIVED_KEY,
+      ])) ?? page;
     const bodyFingerprint = isFolderNotePath(path)
       ? await this.drift.remoteBodyFingerprintOf(created.page.id)
       : null;
@@ -2019,9 +2026,9 @@ function blockModeBody(markdownContent: string): { nfm: string; blocks: NfmBlock
   return { nfm, blocks: nfmToBlocks(nfm, { bookmarks: vaultBookmarks(markdownContent) }) };
 }
 
-/** 보내지 않은 행 속성 가운데 아이콘 · 커버는 뺀다 — 속성이 아니라 페이지의 아이콘 · 커버로 따로 보낸다. */
+/** 보내지 않은 행 속성 가운데 아이콘 · 커버 · 보관은 뺀다 — 속성이 아니라 페이지의 것으로 따로 보낸다. */
 function withoutDecorations(skipped: readonly string[]): string[] {
-  return skipped.filter((key) => key !== "icon" && key !== "cover");
+  return skipped.filter((key) => !isDecorationKey(key));
 }
 
 /** Notion 에서 지운 페이지를 고치지 않는 이유 — 실제 push 는 충돌로 남기고, dry-run 은 이유만 보인다. */

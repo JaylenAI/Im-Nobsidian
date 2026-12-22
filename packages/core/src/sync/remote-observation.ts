@@ -15,7 +15,9 @@
  * 확인한다. 내용 비교는 본문 지문({@link remoteBodyFingerprint})으로 한다.
  */
 import { CHILD_DATABASE_TAG_RE, CHILD_PAGE_TAG_RE } from "../converter/child-tags.js";
+import { ARCHIVED_KEY, isDecorationValue } from "../notion/decoration-values.js";
 import type { RemoteObservation, SyncRecord } from "../types/index.js";
+import { plainFrontmatterValue, snapshotFrontmatter } from "../utils/frontmatter.js";
 import { computeHash } from "../utils/hash.js";
 import { isNotionHostedFileUrl } from "../utils/notion-file-url.js";
 
@@ -36,6 +38,8 @@ export type RemoteVerdict = "unchanged" | "changed" | "unverified";
 export interface RemotePageStamp {
   readonly last_edited_time: string;
   readonly last_edited_by?: { readonly id: string } | null;
+  /** 보관했는가 — 응답에 없으면 모른다. */
+  readonly is_archived?: boolean;
 }
 
 /** 한 번의 동기화가 원격을 보는 기준 — 판정 · 기록에 함께 쓴다. */
@@ -75,6 +79,7 @@ export function remoteStampOf(
     id: page.id,
     last_edited_time: page.last_edited_time,
     last_edited_by: editor === null ? null : { id: editor },
+    ...(page.is_archived === undefined ? {} : { is_archived: page.is_archived }),
   };
 }
 
@@ -131,6 +136,10 @@ export function compareRemote(
   botUserId: string | null,
 ): RemoteVerdict {
   if (page.last_edited_time !== record.notionLastEdited) return "changed";
+  // 보관이 수정 시각을 바꾼다는 말이 문서에 없다 — 시각이 같아도 지난 사본과 다르면 받는다.
+  if (page.is_archived !== undefined && record.baseSnapshot !== null) {
+    if (page.is_archived !== archivedInSnapshot(record.baseSnapshot)) return "changed";
+  }
   const editor = editorOf(page);
   if (
     editor !== null &&
@@ -153,6 +162,13 @@ export function compareRemote(
     return "unchanged";
   }
   return "unverified";
+}
+
+/** 지난 동기화 사본에 보관했다고 적혀 있나 — 키가 없는 사본(거의 전부)은 YAML 을 읽지 않는다. */
+function archivedInSnapshot(snapshot: Buffer): boolean {
+  if (!snapshot.includes(ARCHIVED_KEY)) return false;
+  const value = snapshotFrontmatter(snapshot)?.[ARCHIVED_KEY];
+  return isDecorationValue(ARCHIVED_KEY, plainFrontmatterValue(value));
 }
 
 /** Notion 이 내주는 URL — 괄호 · 따옴표 · 꺾쇠 · 공백에서 끝난다. */

@@ -1,3 +1,4 @@
+import { isDecorationKey } from "../notion/decoration-values.js";
 import type { VaultFS } from "../sync/vault-fs.js";
 import type { DatabaseViewsConfig, ViewConfig } from "../types/view.js";
 import type { DBEntry, PropertyValue, ViewRenderData, PropertySchema } from "./types.js";
@@ -139,7 +140,7 @@ function parseEntry(path: string, content: string): DBEntry | null {
 
     const properties: Record<string, PropertyValue> = {};
     for (const [key, value] of Object.entries(fm)) {
-      if (key === "title" || key === "icon" || key === "cover") continue;
+      if (key === "title" || isDecorationKey(key)) continue;
       properties[key] = normalizePropertyValue(value);
     }
 

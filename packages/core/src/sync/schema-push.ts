@@ -63,7 +63,7 @@ interface Row {
   readonly current: Readonly<Record<string, unknown>>;
 }
 
-/** frontmatter 에서 속성이 아닌 키 — 행 제목과 아이콘 · 커버. */
+/** frontmatter 에서 속성이 아닌 키 — 행 제목과 아이콘 · 커버 · 보관. */
 const NOT_PROPERTIES: ReadonlySet<string> = new Set(["title", ...DECORATION_KEYS]);
 
 export class VaultSchemaRenames {
