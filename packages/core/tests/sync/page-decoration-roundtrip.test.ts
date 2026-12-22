@@ -117,4 +117,112 @@ describe("페이지 아이콘 · 커버 왕복", () => {
     expect(parseFrontmatter(a.vault.read("A.md")!).data.icon).toBe("pizza");
     expect(await a.orchestrator.push()).toMatchObject({ created: 0, updated: 0, failed: [] });
   });
+
+  // 2026-12-22: 조회는 보관한 행을 말없이 빼고, 페이지는 보관했는지만 `is_archived` 로 준다.
+  describe("보관", () => {
+    const archived = (vault: MemoryVault, path = "A.md") =>
+      parseFrontmatter(vault.read(path)!).data["notion-archived"];
+
+    it("Notion 에서 보관하면 지우지 않고 적고, 풀면 뺀다", async () => {
+      const a = side();
+      a.vault.write("A.md", NOTE);
+      await a.orchestrator.push();
+      const id = a.db.getByPath("A.md")!.notionPageId!;
+
+      notion.edit(id, (page) => (page.isArchived = true));
+      expect(await a.orchestrator.pull()).toMatchObject({ updated: 1, deleted: 0, failed: [] });
+      expect(archived(a.vault)).toBe(true);
+      expect(await a.orchestrator.push()).toMatchObject({ created: 0, updated: 0, failed: [] });
+
+      notion.edit(id, (page) => (page.isArchived = false));
+      expect(await a.orchestrator.pull()).toMatchObject({ updated: 1, failed: [] });
+      expect(archived(a.vault)).toBeUndefined();
+    });
+
+    it("수정 시각이 그대로여도 보관이 달라졌으면 받는다", async () => {
+      const a = side();
+      a.vault.write("A.md", NOTE);
+      await a.orchestrator.push();
+      notion.pages.get(a.db.getByPath("A.md")!.notionPageId!)!.isArchived = true;
+
+      expect(await a.orchestrator.pull({ force: true })).toMatchObject({ failed: [] });
+      expect(archived(a.vault)).toBe(true);
+    });
+
+    it("볼트에서 적으면 보관하고 지우면 푼다 — 본문 속성 블록에는 없다", async () => {
+      const a = side();
+      a.vault.write("A.md", NOTE);
+      await a.orchestrator.push();
+      const page = notion.pages.get(a.db.getByPath("A.md")!.notionPageId!)!;
+
+      a.vault.write("A.md", NOTE.replace("분류: 글", "분류: 글\nnotion-archived: true"));
+      expect(await a.orchestrator.push()).toMatchObject({ updated: 1, failed: [] });
+      expect(page.isArchived).toBe(true);
+      expect(page.body).not.toContain("notion-archived");
+      expect(await a.orchestrator.push()).toMatchObject({ updated: 0, failed: [] });
+
+      a.vault.write("A.md", NOTE);
+      expect(await a.orchestrator.push()).toMatchObject({ updated: 1, failed: [] });
+      expect(page.isArchived).toBe(false);
+    });
+
+    it("새 노트는 본문을 채운 뒤 보관하고, 다른 볼트가 그대로 받는다", async () => {
+      const a = side();
+      a.vault.write("A.md", NOTE.replace("분류: 글", "분류: 글\nnotion-archived: true"));
+      expect(await a.orchestrator.push()).toMatchObject({ created: 1, failed: [] });
+      expect(notion.pages.get(a.db.getByPath("A.md")!.notionPageId!)!.isArchived).toBe(true);
+
+      const b = side();
+      await b.orchestrator.pull();
+      expect(archived(b.vault)).toBe(true);
+      expect(await b.orchestrator.push()).toMatchObject({ created: 0, updated: 0, failed: [] });
+    });
+
+    it("하위 노트가 있는 폴더 페이지를 보관해도 아래를 지우지 않고, 다시 돌리면 할 일이 없다", async () => {
+      const a = side();
+      a.vault.write("F/F.md", NOTE);
+      a.vault.write("F/B.md", "아래 노트\n");
+      a.vault.write("G/C.md", "폴더 노트가 없는 폴더\n");
+      await a.orchestrator.sync();
+      for (const page of notion.pages.values()) {
+        if (page.title === "F" || page.title === "G") {
+          notion.edit(page.id, (p) => (p.isArchived = true));
+        }
+      }
+      expect((await a.orchestrator.sync()).pull).toMatchObject({ deleted: 0, failed: [] });
+      expect(a.vault.read("F/B.md")).toBeDefined();
+      expect(a.vault.read("G/C.md")).toBeDefined();
+      const again = await a.orchestrator.sync();
+      expect(again.pull).toMatchObject({ created: 0, updated: 0, deleted: 0 });
+      expect(again.push).toMatchObject({ created: 0, updated: 0 });
+      const archivedPages = [...notion.pages.values()].filter((page) => page.isArchived);
+      expect(archivedPages.map((page) => page.title).sort()).toEqual(["F", "G"]);
+    });
+
+    it("워크스페이스에 보관 기능이 없으면 알리고 나머지는 보낸다", async () => {
+      const a = side();
+      a.vault.write("A.md", NOTE);
+      await a.orchestrator.push();
+      const page = notion.pages.get(a.db.getByPath("A.md")!.notionPageId!)!;
+      const send = notion.client.updatePageDecorations.getMockImplementation()!;
+      notion.client.updatePageDecorations.mockImplementation(async (id, body) => {
+        if ("is_archived" in (body as object)) {
+          throw Object.assign(
+            new Error("Space does not have access to the archive_content feature"),
+            { code: "validation_error", status: 400 },
+          );
+        }
+        return send(id, body);
+      });
+
+      a.vault.write(
+        "A.md",
+        NOTE.replace("star:yellow", "🥑").replace("분류: 글", "분류: 소설\nnotion-archived: true"),
+      );
+      expect(await a.orchestrator.push()).toMatchObject({ updated: 1, failed: [] });
+      expect(page.icon).toEqual({ type: "emoji", emoji: "🥑" });
+      expect(page.body).toContain("분류: 소설");
+      expect(page.isArchived ?? false).toBe(false);
+    });
+  });
 });

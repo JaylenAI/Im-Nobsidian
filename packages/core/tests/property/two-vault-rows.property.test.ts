@@ -25,6 +25,7 @@ type Command =
   | { readonly kind: "editA"; readonly n: number }
   | { readonly kind: "editB"; readonly n: number }
   | { readonly kind: "editNotion"; readonly n: number }
+  | { readonly kind: "archiveNotion"; readonly on: boolean }
   | { readonly kind: "syncA" }
   | { readonly kind: "syncB" };
 
@@ -32,6 +33,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   fc.integer({ min: 1, max: 99 }).map((n) => ({ kind: "editA" as const, n })),
   fc.integer({ min: 1, max: 99 }).map((n) => ({ kind: "editB" as const, n })),
   fc.integer({ min: 1, max: 99 }).map((n) => ({ kind: "editNotion" as const, n })),
+  fc.boolean().map((on) => ({ kind: "archiveNotion" as const, on })),
   fc.constant({ kind: "syncA" as const }),
   fc.constant({ kind: "syncB" as const }),
 );
@@ -95,6 +97,7 @@ async function runScenario(commands: readonly Command[], dirs: string[]): Promis
     const path = a.db.getByNotionId(row.id)!.obsidianPath;
     expect(b.vault.read(path)).toBeDefined();
     const last = { 선택: "s0", 점수: 0, 메모: "m0" };
+    let archived = false;
     const setKey = (text: string, key: string, value: string) =>
       text.replace(new RegExp(`^${key}: .*$`, "m"), `${key}: ${value}`);
 
@@ -110,6 +113,9 @@ async function runScenario(commands: readonly Command[], dirs: string[]): Promis
           page.properties.점수 = { type: "number", number: c.n };
         });
         last.점수 = c.n;
+      } else if (c.kind === "archiveNotion") {
+        notion.edit(row.id, (page) => (page.isArchived = c.on));
+        archived = c.on;
       } else if (c.kind === "syncA") {
         await a.orchestrator.sync();
       } else {
@@ -129,6 +135,10 @@ async function runScenario(commands: readonly Command[], dirs: string[]): Promis
     const trimEnd = (text: string) => text.replace(/\n+$/, "");
     expect(trimEnd(b.vault.read(path)!)).toBe(trimEnd(a.vault.read(path)!));
     expect(parseFrontmatter(a.vault.read(path)!).data).toMatchObject(last);
+    expect(parseFrontmatter(a.vault.read(path)!).data["notion-archived"]).toBe(
+      archived ? true : undefined,
+    );
+    expect(notion.pages.get(row.id)!.isArchived ?? false).toBe(archived);
     const props = notion.pages.get(row.id)!.properties as Record<string, any>;
     expect(props.선택?.select?.name).toBe(last.선택);
     expect(props.점수?.number).toBe(last.점수);

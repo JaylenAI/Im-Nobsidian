@@ -483,14 +483,16 @@ describe("NotionClient - getChildPages: 휴지통/아카이브 페이지 필터�
     expect(pages.map((p) => p.id)).toEqual(["live-1", "live-2"]);
   });
 
-  it("archived=true 페이지는 결과에서 제외", async () => {
+  // 2025-09-03 은 휴지통의 페이지에 둘 다 싣는다(2026-12-22 실측). 보관(`is_archived`)은 휴지통이 아니다.
+  it("휴지통(archived · in_trash)은 빼고 보관한 페이지는 남긴다", async () => {
     const client = createClient();
     vi.spyOn(client as any, "fetchAllChildrenDeep").mockResolvedValue([
       makeChildPageBlock("live-1"),
       makeChildPageBlock("archived-1"),
     ]);
     vi.spyOn(client, "getPage").mockImplementation(async (id: string) => {
-      if (id === "archived-1") return makePage(id, { archived: true });
+      if (id === "archived-1") return makePage(id, { archived: true, in_trash: true });
+      if (id === "live-2") return makePage(id, { is_archived: true });
       return makePage(id);
     });
 
@@ -550,7 +552,7 @@ describe("NotionClient - getPagesUnderRootViaSearch: search 기반 무손실 디
     } as any;
   }
 
-  it("page체인·block중첩은 포함, DB행·archived·root자신·서브트리 밖은 제외", async () => {
+  it("page체인·block중첩은 포함, DB행·휴지통·root자신·서브트리 밖은 제외", async () => {
     const client = createClient();
     // 워크스페이스 전체 페이지 집합(search 결과 모킹)
     vi.spyOn(client, "searchAllPages").mockResolvedValue([
@@ -559,7 +561,7 @@ describe("NotionClient - getPagesUnderRootViaSearch: search 기반 무손실 디
       pg("ab", { type: "page_id", page_id: "a" }), // 손자(page체인) → 포함
       pg("blocknested", { type: "block_id", block_id: "blk1" }), // 컬럼/토글 중첩 → 포함
       pg("dbrow", { type: "data_source_id", data_source_id: "ds1" }), // DB 행 → 제외
-      pg("archivedchild", { type: "page_id", page_id: "root" }, { archived: true }), // 보관 → 제외
+      pg("archivedchild", { type: "page_id", page_id: "root" }, { archived: true, in_trash: true }), // 휴지통 → 제외
       pg("outside", { type: "page_id", page_id: "elsewhere" }), // 서브트리 밖 → 제외
     ] as any);
     // block 중첩 페이지의 소유 페이지 해석: blk1 → page "a"
