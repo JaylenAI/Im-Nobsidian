@@ -1,4 +1,9 @@
-import { inlineCodeRanges, mapOutsideCode, mapOutsideCodeFences } from "../utils/md-regions.js";
+import {
+  inlineCodeRanges,
+  mapOutsideCode,
+  mapOutsideCodeFences,
+  openCodeFence,
+} from "../utils/md-regions.js";
 import { mathCloseAt } from "./literal-dollar.js";
 import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
 
@@ -189,9 +194,33 @@ function unescapeBackticksIfSafe(line: string): string {
     out += ch;
   }
   if (freed.length === 0) return line;
+  // 줄머리의 ``` 는 풀면 코드 블록을 열어 뒤 글을 모두 삼킨다.
+  if (openCodeFence(out) !== null && openCodeFence(line) === null) return line;
   const after = inlineCodeRanges(out);
   const pairs = freed.some((p) => after.some(([s, e]) => p >= s && p < e));
   return pairs ? line : out;
+}
+
+/** 취소선 하나 — Obsidian 이 `~~글~~` 로 읽는 자리. */
+const STRIKE_PAIR_RE = /~~(?=\S)[^\n]*?\S~~/;
+
+/**
+ * pull — Notion 이 escape 해 준 글자(`chars`)를 볼트에서 사람이 쓰는 맨 글자로. 코드 · 수식 안은 그대로다 — 거기의
+ * `\|` · `\~` · `\^` 는 escape 가 아니라 글이다(`grep 'a\|b'` · `$\|x\|$`). 예전에는 코드 안까지 풀어, 받은 코드가
+ * 달라지고 그 노트를 올리면 Notion 의 코드도 바뀌었다(2026-12-22).
+ *
+ * 풀면 취소선이 생기는 줄의 `\~` 는 둔다 — Notion 에서 글자인 `~~글~~` 이 볼트에서 서식이 된다.
+ */
+export function receiveLiteralChars(markdown: string, chars: string): string {
+  if (![...chars].some((ch) => markdown.includes(`\\${ch}`))) return markdown;
+  return mapOutsideMathAndCode(markdown, (text) => {
+    const freed = text.replace(ESCAPED_CHAR_RE, (pair) =>
+      chars.includes(pair[1]!) ? pair[1]! : pair,
+    );
+    if (!chars.includes("~") || !text.includes("\\~")) return freed;
+    const strikes = (line: string) => line.match(new RegExp(STRIKE_PAIR_RE, "g"))?.length ?? 0;
+    return strikes(freed) > strikes(text) ? text.replace(/\\\^/g, "^") : freed;
+  });
 }
 
 /**
@@ -212,6 +241,24 @@ export function mapOutsideMathAndCode(markdown: string, fn: (text: string) => st
       })
       .join("\n");
   });
+}
+
+/** 글 전체에서 수식의 자리 — 줄 안의 `$…$` 와 `$$` 줄 사이. */
+export function mathRanges(markdown: string): Array<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  let at = 0;
+  let blockFrom: number | null = null;
+  for (const line of markdown.split("\n")) {
+    const end = at + line.length;
+    if (MATH_FENCE_LINE_RE.test(line)) {
+      if (blockFrom !== null) ranges.push([blockFrom, end]);
+      blockFrom = blockFrom === null ? at : null;
+    } else if (blockFrom === null) {
+      for (const [s, e] of inlineMathRanges(line)) ranges.push([at + s, at + e]);
+    }
+    at = end + 1;
+  }
+  return ranges;
 }
 
 /** 줄 안의 인라인 수식 `$…$` 자리(양 끝 `$` 포함). escape 된 `\$` 는 여는 `$` 가 아니다. */
