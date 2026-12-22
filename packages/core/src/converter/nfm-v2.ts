@@ -1036,14 +1036,14 @@ function blocksToV1(blocks: readonly V2Block[], depth: number, ctx: ReadContext)
         const todo = b.marker === "-" ? /^\[( |x)\] ?(.*)$/.exec(b.text) : null;
         const marker = todo ? `- [${todo[1]}]` : b.marker;
         out.push(
-          `${ind}${withText(marker, inlineV1(todo ? todo[2]! : b.text))}${colorAttr(b.color)}`,
+          `${ind}${withText(marker, escapeLeadingMarker(inlineV1(todo ? todo[2]! : b.text)))}${colorAttr(b.color)}`,
           ...blocksToV1(b.children, depth + 1, ctx),
         );
         break;
       }
       case "quote":
         out.push(
-          `${ind}${withText(">", inlineV1(b.text))}${colorAttr(b.color)}`,
+          `${ind}${withText(">", escapeLeadingMarker(inlineV1(b.text)))}${colorAttr(b.color)}`,
           ...blocksToV1(b.children, depth + 1, ctx),
         );
         break;
@@ -1708,9 +1708,9 @@ function textV2(node: Extract<V1Node, { t: "text" }>, ctx: WriteContext): string
 /**
  * 블록 표지로 시작하는 글을 escape 한다.
  * - 보낼 때 — 인용 · 목록 항목. v1 은 `> - 항목` 을 «글이 `- 항목` 인 인용» 으로 읽지만 v2 는 인용 안의 목록으로 읽는다(실측).
- * - 받을 때 — 문단. Notion 에서 글자인 `# 글` · `- 글` · `---` 이 볼트에서 제목 · 목록 · 구분선이 되지 않게(2026-12-22 실측).
+ * - 받을 때 — 문단 · 인용 · 목록 항목. Notion 에서 글자인 `# 글` · `- 글` · `---` 이 볼트에서 제목 · 목록 · 구분선이 되지 않게(2026-12-22 실측).
  */
-function escapeLeadingMarker(text: string): string {
+export function escapeLeadingMarker(text: string): string {
   return text
     .replace(/^(?=([-_])(?:[ \t]*\1){2,}[ \t]*$)/, "\\")
     .replace(/^([-+*]|#{1,6}|>)(?=[ \t]|$)/, "\\$1")
