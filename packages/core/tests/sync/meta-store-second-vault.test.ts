@@ -5,7 +5,7 @@
  *
  * 볼트마다 따로 StateDB · 메모리 볼트를 두고 메모리 Notion 하나를 함께 쓴다.
  */
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -245,6 +245,102 @@ describe("두 번째 볼트의 로컬 표기(ADR-061)", () => {
           .sort(),
       );
     expect(notes(b.vault)).toEqual(notes(a.vault));
+  });
+
+  describe("제목과 다른 파일 이름(ADR-078)", () => {
+    const titled = (title: string, body: string) => `---\ntitle: ${title}\n---\n\n${body}\n`;
+    const notes = (vault: MemoryVault) =>
+      Object.fromEntries(
+        [...vault.files.entries()]
+          .filter(([path]) => path.endsWith(".md"))
+          .map(([path, file]) => [path, file.content])
+          .sort(),
+      );
+    const settled = async (...vaults: Array<ReturnType<typeof vaultOf>>) => {
+      for (const v of vaults) {
+        const again = await v.orchestrator.sync();
+        expect(again.push).toMatchObject({ created: 0, updated: 0, failed: [] });
+        expect(again.pull).toMatchObject({ created: 0, updated: 0, failed: [] });
+      }
+    };
+
+    it("노트 · 폴더 노트 · 폴더 옆 노트를 새 볼트가 같은 이름으로 받는다 — 링크도 같다", async () => {
+      const a = vaultOf("a");
+      a.vault.write("plan.md", titled("올해 계획", "[[meeting]] · [[A/same]] · [[B/same]]"));
+      a.vault.write("meeting.md", titled("회의록", "[[plan]]"));
+      a.vault.write("X/X.md", titled("폴더 제목", "폴더 노트"));
+      a.vault.write("X/child.md", titled("하위", "글"));
+      a.vault.write("side.md", titled("옆 제목", "옆 노트"));
+      a.vault.write("side/deep.md", titled("깊은 글", "글"));
+      a.vault.write("A/same.md", titled("하나", "가"));
+      a.vault.write("B/same.md", titled("둘", "나"));
+      a.vault.write("natural.md", PLAIN);
+      expect((await a.orchestrator.push()).failed).toEqual([]);
+      expect(notion.pages.get(a.db.getByPath("plan.md")!.notionPageId!)!.title).toBe("올해 계획");
+
+      const b = vaultOf("b");
+      expect((await b.orchestrator.pull()).failed).toEqual([]);
+      expect(notes(b.vault)).toEqual(notes(a.vault));
+      await settled(a, b);
+    });
+
+    it("파일 이름을 바꾸면 다음 새 볼트는 새 이름으로, 제목과 같게 바꾸면 제목으로 받는다", async () => {
+      const a = vaultOf("a");
+      a.vault.write("one.md", titled("첫째", "가"));
+      a.vault.write("two.md", titled("둘째", "나"));
+      await a.orchestrator.push();
+      a.vault.write("uno.md", a.vault.read("one.md")!);
+      a.vault.files.delete("one.md");
+      a.vault.write("둘째.md", a.vault.read("two.md")!);
+      a.vault.files.delete("two.md");
+      expect(await a.orchestrator.push()).toMatchObject({ failed: [] });
+
+      const b = vaultOf("b");
+      await b.orchestrator.pull();
+      expect(Object.keys(notes(b.vault))).toEqual(["uno.md", "둘째.md"].sort());
+    });
+
+    it("너무 커서 글을 두지 않는 노트도 이름은 전한다", async () => {
+      const a = vaultOf("a");
+      a.vault.write("big.md", titled("큰 노트", "가".repeat(210_000)));
+      await a.orchestrator.push();
+      const b = vaultOf("b");
+      await b.orchestrator.pull();
+      expect(Object.keys(notes(b.vault))).toEqual(["big.md"]);
+    });
+
+    it("행에 적힌 이름은 이름으로만 쓴다 — 볼트 밖이나 다른 폴더를 가리키지 않는다", async () => {
+      const a = vaultOf("a");
+      a.vault.write("plan.md", titled("계획", "글"));
+      await a.orchestrator.push();
+      const row = metaRows()[0]!;
+      (row.properties as Record<string, unknown>).file = {
+        type: "rich_text",
+        rich_text: [{ plain_text: "../../밖", text: { content: "../../밖" } }],
+      };
+      const b = vaultOf("b");
+      await b.orchestrator.pull();
+      expect(Object.keys(notes(b.vault))).toHaveLength(1);
+      expect(Object.keys(notes(b.vault))[0]).not.toContain("/");
+    });
+
+    it("미리 보기로 행을 이미 읽은 뒤 한참 지나 받아도 이름과 표기가 온다", async () => {
+      const a = vaultOf("a");
+      a.vault.write("rich.md", `---\ntitle: 풍부\n---\n\n${RICH}`);
+      await a.orchestrator.push();
+      const b = vaultOf("b");
+      await b.orchestrator.sync({ dryRun: true });
+      expect(b.vault.files.size).toBe(0);
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 60 * 60_000 });
+      try {
+        await b.orchestrator.pull({ dryRun: true });
+        vi.setSystemTime(Date.now() + 60 * 60_000);
+        await b.orchestrator.pull();
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(notes(b.vault)).toEqual(notes(a.vault));
+    });
   });
 
   it("끄면 메타 DB 를 만들지도 읽지도 않는다", async () => {

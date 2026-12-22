@@ -753,7 +753,7 @@ export class DatabaseSyncer {
       );
       if (action === "skip") continue;
       if (!record) {
-        const name = sanitizeFileName(this.notionClient.extractTitle(page));
+        const name = await this.rowFileName(page);
         // 상태 기록에 없던 같은 자리의 행 노트 — 실제 pull 은 새로 받지 않고 다시 잇는다(P7).
         const untracked = await findUntrackedNote(
           this.stateDb,
@@ -785,7 +785,7 @@ export class DatabaseSyncer {
       } else if (wasPage(record) || arrivesFromOtherDatabase(record, dbConfig)) {
         // 볼트에서 옮긴 것을 아직 올리지 않았으면 받지 않는다(pullDatabasePage).
         if (this.movedInVault(record, movingInVault)) continue;
-        const name = sanitizeFileName(this.notionClient.extractTitle(page));
+        const name = await this.rowFileName(page);
         const path = resolveDbRowPath(
           dbConfig.localFolder,
           name,
@@ -1894,6 +1894,14 @@ export class DatabaseSyncer {
         : null);
   }
 
+  /** 새로 놓을 행의 파일 이름(확장자 없이) — 행을 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면 제목으로. */
+  private async rowFileName(page: PageObjectResponse): Promise<string> {
+    return (
+      (await this.metaStore?.placeOf(page.id))?.file ??
+      sanitizeFileName(this.notionClient.extractTitle(page))
+    );
+  }
+
   /** 되살린 행의 경로를 가져가고 비운다. */
   takeRestoredRows(): string[] {
     const rows = this.restoredRows;
@@ -2295,7 +2303,7 @@ export class DatabaseSyncer {
     dbConfig: DatabaseSyncConfig,
     seen: { folderFiles?: RowFolderFiles },
   ): Promise<PullOutcome> {
-    const safeName = sanitizeFileName(this.notionClient.extractTitle(page));
+    const safeName = await this.rowFileName(page);
 
     const existingRecord = this.stateDb.getByNotionId(page.id);
     // F24: 동명 형제 DB 폴더 분리 후 레코드가 옛 공유 폴더를 가리키면(직속 아님) 현재

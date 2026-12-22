@@ -78,7 +78,7 @@ describe("이름이 같은 노트로 가는 링크(ADR-075)", () => {
   it("이번 pull 이 같은 이름의 페이지를 더 받으면 끝날 때까지 미룬다", () => {
     add("회의.md");
     const links = new NoteLinks(db);
-    links.expectTitles(["회의", "처음", "둘", "둘"]);
+    links.expectNames(["회의", "처음", "둘", "둘"]);
 
     expect(links.linkTo("회의.md", "A/노트.md")).toBeNull();
     expect(links.linkTo("처음.md", "A/노트.md")).toBe("처음");

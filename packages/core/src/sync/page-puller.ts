@@ -256,11 +256,13 @@ export class PagePuller {
    * 경로를 얻었다. 그래서 그 페이지들을 놓인 자리 안에서 ID 순으로 바꿔 놓고, 뒤 차례는 앞 차례가 경로를 고를
    * 때까지 기다린다. 돌려준 차례대로 일을 시작해야 한다 — 앞 차례가 늘 먼저 시작하므로 서로 기다리는 일은 없다.
    */
-  orderCreates<T extends RemoteChange>(changes: readonly T[]): T[] {
-    const titleOf = (change: T): string | null =>
-      change.type === "created" && change.title !== undefined
-        ? sanitizeFileName(change.title)
-        : null;
+  async orderCreates<T extends RemoteChange>(changes: readonly T[]): Promise<T[]> {
+    const names = new Map<T, string>();
+    for (const change of changes) {
+      if (change.type !== "created" || change.title === undefined) continue;
+      names.set(change, await this.fileNameFor(change.pageId, change.title));
+    }
+    const titleOf = (change: T): string | null => names.get(change) ?? null;
     const counts = new Map<string, number>();
     for (const change of changes) {
       const title = titleOf(change);
@@ -292,6 +294,13 @@ export class PagePuller {
   }
 
   /**
+   * 새로 받을 페이지의 파일 이름(확장자 없이) — 노트를 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면 제목으로.
+   */
+  async fileNameFor(pageId: string, title: string): Promise<string> {
+    return (await this.metaStore?.placeOf(pageId))?.file ?? sanitizeFileName(title);
+  }
+
+  /**
    * @returns 쓴 노트(폴더) 경로. 동기화에서 뺀 자리에 놓일 페이지면 `excluded` — 받지 않았다.
    */
   async pullCreate(pageId: string): Promise<PulledCreate> {
@@ -312,7 +321,7 @@ export class PagePuller {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     return this.excludedCreatePath(
       await this.resolveParentPath(page),
-      sanitizeFileName(this.notionClient.extractTitle(page)),
+      await this.fileNameFor(pageId, this.notionClient.extractTitle(page)),
     );
   }
 
@@ -324,7 +333,7 @@ export class PagePuller {
   async plannedNotePath(pageId: string): Promise<string> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const parent = await this.resolveParentPath(page);
-    const name = `${sanitizeFileName(this.notionClient.extractTitle(page))}.md`;
+    const name = `${await this.fileNameFor(pageId, this.notionClient.extractTitle(page))}.md`;
     return parent ? `${parent}/${name}` : name;
   }
 
@@ -345,7 +354,7 @@ export class PagePuller {
   } | null> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = sanitizeFileName(title);
+    const safeName = await this.fileNameFor(pageId, title);
     const parentPath = await this.resolveParentPath(page);
     if (this.excludedCreatePath(parentPath, safeName) !== null) return null;
     const folder = parentPath ? `${parentPath}/${safeName}` : safeName;
@@ -446,7 +455,7 @@ export class PagePuller {
   private async createPulledPage(pageId: string): Promise<PulledCreate> {
     const page = this.detector.discoveredPage(pageId) ?? (await this.notionClient.getPage(pageId));
     const title = this.notionClient.extractTitle(page);
-    const safeName = sanitizeFileName(title);
+    const safeName = await this.fileNameFor(pageId, title);
 
     const parentPath = await this.resolveParentPath(page);
     // 뺀 자리에 놓일 페이지는 받지 않는다 — 받은 노트는 목록에서 빠져 push 가 보지 못하고, 사용자가 뺀 폴더에 파일이 생긴다.
@@ -473,7 +482,7 @@ export class PagePuller {
     }
 
     // 노트를 올린 볼트가 폴더 옆에 두었으면(`X.md` + `X/`) 같은 자리에 — 하위 페이지는 `X/` 에 든다(P29 · 메타 DB).
-    const beside = hasChildPages && (await this.metaStore?.noteFor(pageId))?.layout === "beside";
+    const beside = hasChildPages && (await this.metaStore?.placeOf(pageId))?.layout === "beside";
     const asFolderNote = hasChildPages && !beside;
     const fileType: "file" | "folder-note" = asFolderNote ? "folder-note" : "file";
     const childFolder = parentPath ? `${parentPath}/${safeName}` : safeName;
@@ -1367,7 +1376,7 @@ export class PagePuller {
       const parentPage = await this.notionClient.getPage(parentId);
       const parentTitle = this.notionClient.extractTitle(parentPage);
       const grandparentPath = await this.resolveParentPath(parentPage);
-      const safeName = sanitizeFileName(parentTitle);
+      const safeName = await this.fileNameFor(parentId, parentTitle);
       return grandparentPath ? `${grandparentPath}/${safeName}` : safeName;
     } catch (error) {
       // 이 통합이 볼 수 없는 부모(없음 · 권한 없음)만 볼트 맨 위로 받는다. 일시 오류까지 ""로 바꾸면 노트가

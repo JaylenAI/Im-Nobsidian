@@ -1,12 +1,18 @@
 import { mapLocalLinks } from "../converter/markdown-links.js";
 import { createHash } from "node:crypto";
 import { isCalloutAlias } from "../converter/callout-types.js";
-import { isNotionObjectNotFound, type NotionClient } from "../notion/client.js";
+import type { PageObjectResponse } from "@notionhq/client/build/src/api-endpoints.js";
+import {
+  isNotionObjectNotFound,
+  isTrashedOrArchived,
+  type NotionClient,
+} from "../notion/client.js";
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { PreserveMarker } from "../types/convert.js";
 import { compactNotionId } from "../utils/id.js";
 import { getLogger } from "../utils/logger.js";
 import { mapOutsideCodeFences } from "../utils/md-regions.js";
+import { sanitizeFileName } from "../utils/sanitize.js";
 
 /**
  * 메타 DB(ADR-061) — 노트를 올린 볼트만 아는 것을 Notion 에 둔다. 두 번째 볼트가 처음 받는 노트에도 로컬 표기
@@ -32,6 +38,11 @@ const MARKERS_PROPERTY = "markers";
  * v0.24 에서 더한 열이라 예전 DB 에는 없다 — 처음 쓸 때 더한다({@link LAYOUT_COLUMN_META_KEY}).
  */
 const LAYOUT_PROPERTY = "layout";
+/**
+ * 노트의 파일 이름(ADR-078) — 제목에서 나오지 않는 것만(`title:` 을 파일 이름과 따로 적은 노트). 없으면 받는 볼트가 제목으로 짓는다.
+ * v0.25 에서 더한 열이다 — {@link LAYOUT_PROPERTY} 처럼 처음 쓸 때 더한다.
+ */
+const FILE_PROPERTY = "file";
 
 /** 노트의 자리 — 폴더 옆 노트. 없으면(빈 값) 받는 볼트의 규칙대로. */
 export type MetaLayout = "beside";
@@ -47,8 +58,15 @@ const READ_AT_META_KEY = "meta_store_read_at";
 const ROWS_META_KEY = "meta_store_rows";
 /** 이 볼트가 찾은 메타 DB. */
 const DB_META_KEY = "meta_store_db";
-/** 메타 DB 에 자리 열이 있는가 — "yes" 면 있다, "no" 면 더하지 못했다(읽기 · 쓰기에서 뺀다). */
+/** 나중에 더한 열이 메타 DB 에 있는가 — "yes" 면 있다, "no" 면 더하지 못했다(읽기 · 쓰기에서 뺀다). */
 const LAYOUT_COLUMN_META_KEY = "meta_store_layout_column";
+const FILE_COLUMN_META_KEY = "meta_store_file_column";
+/** 나중에 더한 열과 그 열이 있는지 적는 자리. */
+const ADDED_COLUMNS = [
+  [LAYOUT_PROPERTY, LAYOUT_COLUMN_META_KEY],
+  [FILE_PROPERTY, FILE_COLUMN_META_KEY],
+] as const;
+type AddedColumn = (typeof ADDED_COLUMNS)[number][0];
 /** 행 읽기를 겹쳐 읽는 폭 — Notion 의 수정 시각은 분 단위로 내려온다. */
 const READ_OVERLAP_MS = 15 * 60_000;
 
@@ -67,16 +85,25 @@ export async function formSourceOf(
   if (local !== undefined && (syncedHash === null || computeHash(local) !== syncedHash)) {
     return undefined;
   }
-  return store.noteFor(pageId);
+  // 볼트에 없는 노트 — 이 볼트가 지난번에 이미 읽은 행이어도 다시 읽는다(그때 노트를 받지 않았다).
+  return store.noteFor(pageId, { reread: local === undefined });
 }
 
 /** 받기에 쓸 것 — 노트를 올린 볼트의 노트와 보존 마커. */
 export interface MetaNote {
   readonly note: string;
   readonly markers: PreserveMarker[];
-  /** 노트의 자리 — 없으면 받는 볼트의 규칙대로. */
-  readonly layout?: MetaLayout;
 }
+
+/** 새로 받는 노트를 놓을 자리 — 없는 것은 받는 볼트의 규칙대로. */
+export interface MetaPlace {
+  readonly layout?: MetaLayout;
+  /** 파일 이름(확장자 없이). */
+  readonly file?: string;
+}
+
+/** 행 하나 — 노트가 너무 크면 글은 비고 자리만 있다. */
+type MetaRow = MetaNote & MetaPlace;
 
 interface RowRef {
   readonly rowId: string;
@@ -91,6 +118,7 @@ type MetaClient = Pick<
   | "updatePageProperties"
   | "queryAllDatabasePages"
   | "updateDataSourceProperties"
+  | "getPage"
 >;
 
 /**
@@ -132,7 +160,9 @@ function localOnlyIn(text: string): boolean {
 
 export class NotionMetaStore {
   private db: { databaseId: string; dataSourceId: string } | null | undefined;
-  private loaded: Promise<Map<string, MetaNote>> | null = null;
+  private loaded: Promise<Map<string, MetaRow>> | null = null;
+  /** 이번 실행이 읽은 뒤의 행 목록 — 이번에 읽지 않은(지난번 뒤 그대로인) 행도 있다. */
+  private known: ReadonlyMap<string, RowRef> = new Map();
 
   constructor(
     private readonly client: MetaClient,
@@ -150,18 +180,55 @@ export class NotionMetaStore {
   /** 실행마다 한 번 행을 다시 읽게 한다. */
   startRun(): void {
     this.loaded = null;
+    this.known = new Map();
   }
 
   /** 페이지의 메타 노트 — 없거나 읽지 못하면 undefined. 읽지 못한 이유는 로그에 남기고 받기는 이어 간다. */
-  async noteFor(pageId: string): Promise<MetaNote | undefined> {
+  async noteFor(
+    pageId: string,
+    options: { readonly reread?: boolean } = {},
+  ): Promise<MetaNote | undefined> {
+    const row = await this.rowFor(pageId, options.reread === true);
+    return row && row.note !== "" ? row : undefined;
+  }
+
+  /** 새로 받을 페이지의 노트를 놓을 자리 — 노트를 올린 볼트가 둔 대로. */
+  async placeOf(pageId: string): Promise<MetaPlace> {
+    const { layout, file } = (await this.rowFor(pageId, true)) ?? {};
+    return {
+      ...(layout ? { layout } : {}),
+      // Notion 에서 온 글이다 — 이름으로만 쓴다(`../` 같은 경로가 되지 않게).
+      ...(file ? { file: sanitizeFileName(file) } : {}),
+    };
+  }
+
+  /**
+   * @param reread 지난번에 읽고 이번에는 읽지 않은 행도 읽는다. 행은 지난번 뒤 고친 것만 읽으므로, 그때 받지 않은 페이지(받기
+   *   실패 · 미리 보기만 함 · 늦게 보인 페이지)를 나중에 받으면 표기와 자리를 잃었다.
+   */
+  private async rowFor(pageId: string, reread: boolean): Promise<MetaRow | undefined> {
     if (!this.active) return undefined;
     this.loaded ??= this.readRows().catch((error: unknown) => {
       getLogger().warn(
         `[Im-Nobsidian] 메타 DB 를 읽지 못함 — 로컬 표기 없이 받습니다: ${messageOf(error)}`,
       );
-      return new Map<string, MetaNote>();
+      return new Map<string, MetaRow>();
     });
-    return (await this.loaded).get(compactNotionId(pageId));
+    const key = compactNotionId(pageId);
+    const rows = await this.loaded;
+    const row = rows.get(key);
+    const known = this.known.get(key);
+    if (row || !reread || !known || known.hash === EMPTY_HASH) return row;
+    try {
+      const page = await this.client.getPage(known.rowId);
+      const again = isTrashedOrArchived(page) ? null : readRow(page);
+      if (!again) return undefined;
+      rows.set(key, again.row);
+      return again.row;
+    } catch (error) {
+      getLogger().warn(`[Im-Nobsidian] 메타 DB 의 행을 읽지 못함(${key}): ${messageOf(error)}`);
+      return undefined;
+    }
   }
 
   /**
@@ -176,49 +243,49 @@ export class NotionMetaStore {
       markers: readonly PreserveMarker[];
       /** DB 행 — 속성은 Notion 의 열이라 변환으로 셈하지 않고 눈에 띄는 로컬 표기로만 가른다. */
       row?: boolean;
-      /** 노트의 자리 — 폴더 옆 노트면 `beside`. */
-      layout?: MetaLayout;
+      /** 노트의 자리 — 폴더 옆 노트면 `beside`, 제목에서 나오지 않는 파일 이름. */
+      place?: MetaPlace;
     }>,
   ): Promise<string[]> {
     if (!this.active) return [];
     const rows = this.rows();
     const failed: string[] = [];
     let changed = false;
-    for (const { pageId, path, note, markers, row, layout } of notes) {
+    for (const { pageId, path, note, markers, row, place = {} } of notes) {
       const key = compactNotionId(pageId);
       const known = rows.get(key);
       const allMarkers = markers.length > 0 ? JSON.stringify(markers) : "";
-      const full = hashOf(note, allMarkers, layout);
+      const full = hashOf(note, allMarkers, place);
       // 행이 이미 이 노트다 — 변환을 셈하지 않는다.
       if (known?.hash === full) continue;
       // DB 행은 열이 스키마 차례 · 빈 값까지 다 적힌 꼴로 받는다 — 이 볼트에서 고쳐 올린 행은 frontmatter 의 차례 · 지운 키가
       // 받는 꼴과 다를 수 있어 적는다(P29). 속성은 Notion 의 열이라 변환으로 셈하지 않는다.
       const wanted =
         markers.length > 0 ||
-        layout !== undefined ||
+        placed(place) ||
         hasLocalOnlyForm(note) ||
         (row === true ? hasFrontmatter(note) : this.lossy(note, path));
       if (!wanted && (!known || known.hash === EMPTY_HASH)) continue;
-      const text = wanted ? note : "";
-      const markerText = wanted ? allMarkers : "";
-      const hash = wanted ? full : EMPTY_HASH;
-      if (known?.hash === hash) continue;
-      const note_ = richText(text);
-      const markers_ = richText(markerText);
+      let note_ = richText(wanted ? note : "");
+      let markers_ = richText(wanted ? allMarkers : "");
+      let hash = wanted ? full : EMPTY_HASH;
       if (!note_ || !markers_) {
         getLogger().warn(`[Im-Nobsidian] 노트가 커서 메타 DB 에 두지 않음(${key})`);
-        continue;
+        if (!placed(place)) continue;
+        // 자리만 둔다 — 새 볼트가 같은 이름으로 받는다.
+        note_ = markers_ = [];
+        hash = hashOf("", "", place);
       }
+      if (known?.hash === hash) continue;
       try {
         const db = await this.database(true);
-        const withLayout = await this.layoutColumn(db!);
-        const properties = {
+        const properties: Record<string, unknown> = {
           [NOTE_PROPERTY]: { rich_text: note_ },
           [MARKERS_PROPERTY]: { rich_text: markers_ },
-          ...(withLayout
-            ? { [LAYOUT_PROPERTY]: { rich_text: wanted && layout ? richText(layout)! : [] } }
-            : {}),
         };
+        for (const column of await this.addedColumns(db!)) {
+          properties[column] = { rich_text: richText(place[column] ?? "") };
+        }
         if (known) {
           await this.client.updatePageProperties(known.rowId, properties);
           rows.set(key, { rowId: known.rowId, hash });
@@ -252,8 +319,8 @@ export class NotionMetaStore {
   }
 
   /** 지난번 읽은 뒤 고친 행 — 처음이면 모두. 이 볼트가 아는 행 목록도 채운다. */
-  private async readRows(): Promise<Map<string, MetaNote>> {
-    const notes = new Map<string, MetaNote>();
+  private async readRows(): Promise<Map<string, MetaRow>> {
+    const notes = new Map<string, MetaRow>();
     const db = await this.database(false);
     if (!db) return notes;
     const startedAt = new Date().toISOString();
@@ -266,32 +333,22 @@ export class NotionMetaStore {
           },
         }
       : undefined;
-    const withLayout = await this.layoutColumn(db);
     const pages = await this.client.queryAllDatabasePages(db.databaseId, filter, undefined, [
       NOTE_PROPERTY,
       MARKERS_PROPERTY,
-      ...(withLayout ? [LAYOUT_PROPERTY] : []),
+      ...(await this.addedColumns(db)),
     ]);
     const rows = this.rows();
     // 같은 페이지의 행이 둘이면(두 볼트가 동시에 만듦) 나중에 고친 것.
     const ordered = [...pages].sort((a, b) => a.last_edited_time.localeCompare(b.last_edited_time));
     for (const page of ordered) {
-      const props = page.properties as Record<string, unknown>;
-      const key = plainOf(titleOf(props)).trim();
-      if (!/^[0-9a-f]{32}$/.test(key)) continue;
-      const note = plainOf(props[NOTE_PROPERTY]);
-      const markerText = plainOf(props[MARKERS_PROPERTY]);
-      const layout = plainOf(props[LAYOUT_PROPERTY]) === "beside" ? ("beside" as const) : undefined;
-      rows.set(key, {
-        rowId: page.id,
-        hash: note ? hashOf(note, markerText, layout) : EMPTY_HASH,
-      });
-      if (note === "") {
-        notes.delete(key);
-        continue;
-      }
-      notes.set(key, { note, markers: parseMarkers(markerText), ...(layout ? { layout } : {}) });
+      const read = readRow(page);
+      if (!read) continue;
+      rows.set(read.key, { rowId: page.id, hash: read.hash });
+      if (read.hash === EMPTY_HASH) notes.delete(read.key);
+      else notes.set(read.key, read.row);
     }
+    this.known = rows;
     this.saveRows(rows);
     this.stateDb.setMeta(READ_AT_META_KEY, startedAt);
     return notes;
@@ -318,7 +375,7 @@ export class NotionMetaStore {
           page: { title: {} },
           [NOTE_PROPERTY]: { rich_text: {} },
           [MARKERS_PROPERTY]: { rich_text: {} },
-          [LAYOUT_PROPERTY]: { rich_text: {} },
+          ...Object.fromEntries(ADDED_COLUMNS.map(([column]) => [column, { rich_text: {} }])),
         },
         appearance: {
           description: [
@@ -334,29 +391,35 @@ export class NotionMetaStore {
       });
     }
     if (this.db) this.stateDb.setMeta(DB_META_KEY, JSON.stringify(this.db));
-    if (this.db && created) this.stateDb.setMeta(LAYOUT_COLUMN_META_KEY, "yes");
+    if (this.db && created) for (const [, key] of ADDED_COLUMNS) this.stateDb.setMeta(key, "yes");
     return this.db;
   }
 
   /**
-   * 자리 열이 있는가 — 예전(v0.23) DB 에는 없어 처음 한 번 더한다. 더하지 못하면(권한 등) 자리 없이 쓰고 읽는다: 받는 볼트가
-   * 제 규칙대로 놓을 뿐 글은 같다.
+   * 나중에 더한 열 가운데 쓸 수 있는 것 — 예전 DB 에는 없어 처음 한 번 더한다. 더하지 못하면(권한 등) 그 열 없이 쓰고 읽는다:
+   * 받는 볼트가 제 규칙대로 놓을 뿐 글은 같다.
    */
-  private async layoutColumn(db: { dataSourceId: string }): Promise<boolean> {
-    const known = this.stateDb.getMeta(LAYOUT_COLUMN_META_KEY);
-    if (known === "yes") return true;
-    if (known === "no") return false;
-    try {
-      await this.client.updateDataSourceProperties(db.dataSourceId, {
-        [LAYOUT_PROPERTY]: { rich_text: {} },
-      });
-      this.stateDb.setMeta(LAYOUT_COLUMN_META_KEY, "yes");
-      return true;
-    } catch (error) {
-      getLogger().warn(`[Im-Nobsidian] 메타 DB 에 자리 열을 더하지 못함: ${messageOf(error)}`);
-      this.stateDb.setMeta(LAYOUT_COLUMN_META_KEY, "no");
-      return false;
+  private async addedColumns(db: { dataSourceId: string }): Promise<AddedColumn[]> {
+    const usable: AddedColumn[] = [];
+    for (const [column, key] of ADDED_COLUMNS) {
+      let known = this.stateDb.getMeta(key);
+      if (known !== "yes" && known !== "no") {
+        try {
+          await this.client.updateDataSourceProperties(db.dataSourceId, {
+            [column]: { rich_text: {} },
+          });
+          known = "yes";
+        } catch (error) {
+          getLogger().warn(
+            `[Im-Nobsidian] 메타 DB 에 ${column} 열을 더하지 못함: ${messageOf(error)}`,
+          );
+          known = "no";
+        }
+        this.stateDb.setMeta(key, known);
+      }
+      if (known === "yes") usable.push(column);
     }
+    return usable;
   }
 
   /** 루트 바로 아래의 메타 DB — 다른 볼트가 만든 것. */
@@ -369,7 +432,7 @@ export class NotionMetaStore {
     this.stateDb.setMeta(DB_META_KEY, "");
     this.stateDb.setMeta(ROWS_META_KEY, "");
     this.stateDb.setMeta(READ_AT_META_KEY, "");
-    this.stateDb.setMeta(LAYOUT_COLUMN_META_KEY, "");
+    for (const [, key] of ADDED_COLUMNS) this.stateDb.setMeta(key, "");
   }
 
   private rows(): Map<string, RowRef> {
@@ -384,12 +447,34 @@ export class NotionMetaStore {
 
 const EMPTY_HASH = "";
 
-/** 행의 지문 — 자리가 없으면 예전(v0.23) 지문과 같다. */
-function hashOf(note: string, markers: string, layout?: MetaLayout): string {
+const placed = (place: MetaPlace): boolean =>
+  place.layout !== undefined || place.file !== undefined;
+
+/** 행의 지문 — 자리 · 이름이 없으면 예전 지문과 같다. */
+function hashOf(note: string, markers: string, { layout, file }: MetaPlace = {}): string {
   return createHash("sha256")
-    .update(`${note}${markers}${layout ? `${layout}` : ""}`)
+    .update(`${note}${markers}${layout ? `${layout}` : ""}${file ? `file${file}` : ""}`)
     .digest("hex")
     .slice(0, 32);
+}
+
+/** 메타 DB 의 행 — 제목이 페이지 id 가 아니면(사람이 넣은 행) null. */
+function readRow(page: PageObjectResponse): { key: string; hash: string; row: MetaRow } | null {
+  const props = page.properties as Record<string, unknown>;
+  const key = plainOf(titleOf(props)).trim();
+  if (!/^[0-9a-f]{32}$/.test(key)) return null;
+  const note = plainOf(props[NOTE_PROPERTY]);
+  const markerText = plainOf(props[MARKERS_PROPERTY]);
+  const file = plainOf(props[FILE_PROPERTY]);
+  const place: MetaPlace = {
+    ...(plainOf(props[LAYOUT_PROPERTY]) === "beside" ? { layout: "beside" as const } : {}),
+    ...(file ? { file } : {}),
+  };
+  return {
+    key,
+    hash: note !== "" || placed(place) ? hashOf(note, markerText, place) : EMPTY_HASH,
+    row: { note, markers: parseMarkers(markerText), ...place },
+  };
 }
 
 /** 글을 rich text 조각으로 — 상한을 넘으면 null. */
