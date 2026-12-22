@@ -197,7 +197,7 @@ function unescapeBackticksIfSafe(line: string): string {
 /**
  * 코드 · 수식 · 링크 주소 · 태그 밖의 글에만 `fn` 을 부른다. 블록 수식(`$$` 줄 사이)은 줄째 건너뛴다.
  */
-function mapOutsideMathAndCode(markdown: string, fn: (text: string) => string): string {
+export function mapOutsideMathAndCode(markdown: string, fn: (text: string) => string): string {
   return mapOutsideCode(markdown, (segment) => {
     let inBlockMath = false;
     return segment

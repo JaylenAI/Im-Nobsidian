@@ -9,6 +9,7 @@ import { UnsupportedBlockStripper } from "./pre-processors/unsupported-block-str
 import { PropertiesTableInjector } from "./pre-processors/properties-table.js";
 import { InlineAnnotationPreserver } from "./pre-processors/html-annotation.js";
 import { CommentStripper } from "./pre-processors/comment-stripper.js";
+import { ListedCodeLifter } from "./pre-processors/listed-code-lifter.js";
 import { FootnoteGuard } from "./pre-processors/footnote-guard.js";
 import { TableAlignmentGuard } from "./pre-processors/table-alignment.js";
 import { CodeLanguageGuard } from "./pre-processors/code-language-guard.js";
@@ -46,6 +47,7 @@ export function createDefaultPipeline(options?: PipelineOptions): ConversionPipe
   pipeline.registerPreProcessor(new UnsupportedBlockStripper());
   pipeline.registerPreProcessor(new CommentStripper());
   pipeline.registerPreProcessor(new FrontmatterExtractor());
+  pipeline.registerPreProcessor(new ListedCodeLifter());
   pipeline.registerPreProcessor(new FootnoteGuard());
   pipeline.registerPreProcessor(new PropertiesTableInjector());
   pipeline.registerPreProcessor(new WikilinkResolver(options?.wikilinkResolver));

@@ -25,6 +25,10 @@ describe("한 줄 규칙(①~④) — 코드 안은 보지 않는다", () => {
 });
 
 describe("⑧ 닫히지 않은 코드펜스", () => {
+  it("목록 표시와 같은 줄에서 연 코드는 닫힌 코드다", () => {
+    expect(lintRenderedMarkdown("- ```js\n  a()\n  ```\n\n뒤 글\n")).toEqual([]);
+  });
+
   it("코드 속 펜스 모양 줄은 세지 않는다 — 개수가 홀수여도 짝이 맞으면 정상", () => {
     expect(codes(lines("````md", "```js", "x", "````", "끝"))).toEqual([]);
     expect(codes(lines("```", "```bash", "ls", "```"))).toEqual([]);

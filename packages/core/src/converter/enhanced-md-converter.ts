@@ -69,6 +69,7 @@ import { indentPlaceholdersToNextLine } from "./placeholder-indent.js";
 import { DEFAULT_CALLOUT_TYPE, calloutIconOf, calloutTypeOf } from "./callout-types.js";
 import { startsWithParagraph } from "./nfm-to-blocks.js";
 import { quotedCodeToChildren } from "./quote-code.js";
+import { dropHardBreakBackslashes } from "./hard-break.js";
 import { joinQuoteLines, splitQuoteBlocks } from "./quote-lines.js";
 import { calloutsToMeetingNotes, meetingNotesToCallouts } from "./meeting-notes.js";
 import { unescapeSafeLiteralDollars } from "./literal-dollar.js";
@@ -199,6 +200,8 @@ export function obsidianToNotionEnhanced(obsidian: string): string {
   // 회의록 콜아웃은 여는 태그로 — 안의 글은 API 로 쓸 수 없어 보내지 않는다(P29).
   result = calloutsToMeetingNotes(result);
 
+  // 줄 끝 `\` 줄바꿈 — 인용 줄을 `<br>` 로 잇기 전에(`\<br>` 은 글자 `<br>` 이 된다).
+  result = dropHardBreakBackslashes(result);
   // 일반 인용 안 코드를 인용의 자식으로 맨 먼저 꺼낸다 — 아래 변환이 모두 코드로 알아보게(S-23).
   result = quotedCodeToChildren(result);
   // 빈 줄 없이 이은 인용 줄은 인용 하나 — Notion 에는 `<br>` 로 줄을 나눈 블록 하나로 보낸다(P29).
@@ -1131,20 +1134,19 @@ function restoreMediaTags(content: string): string {
 
   // pull 은 캡션 없는 미디어에 타입명 플레이스홀더(`[🎬 video](src)`)를 붙인다.
   // 그대로 복원하면 Notion 에 "video" 캡션이 실제로 생기는 단방향 drift — 빈 캡션으로 환원.
-  const restore = (tag: string) => (_match: string, caption: string, src: string) => {
-    const cap = caption.trim() === tag ? "" : caption;
-    return `<${tag} src="${src}">${cap}</${tag}>`;
-  };
+  // 자리 이름은 태그 이름과 같다 — HTML 블록만 태그가 `embed` 다.
+  const restore =
+    (tag: string, placeholder: string = tag) =>
+    (_match: string, lead: string, caption: string, src: string) => {
+      const cap = caption.trim() === placeholder ? "" : caption;
+      return `${lead}<${tag} src="${src}">${cap}</${tag}>`;
+    };
 
   result = result.replace(OBSIDIAN_MEDIA_AUDIO_RE, restore("audio"));
   result = result.replace(OBSIDIAN_MEDIA_VIDEO_RE, restore("video"));
   result = result.replace(OBSIDIAN_MEDIA_PDF_RE, restore("pdf"));
   result = result.replace(OBSIDIAN_MEDIA_FILE_RE, restore("file"));
-  // HTML 블록 — 자리 이름은 `html` 이다(태그 이름 `embed` 와 다르다).
-  result = result.replace(OBSIDIAN_MEDIA_HTML_RE, (_match, caption: string, src: string) => {
-    const cap = caption.trim() === "html" ? "" : caption;
-    return `<embed src="${src}">${cap}</embed>`;
-  });
+  result = result.replace(OBSIDIAN_MEDIA_HTML_RE, restore("embed", "html"));
 
   return result;
 }

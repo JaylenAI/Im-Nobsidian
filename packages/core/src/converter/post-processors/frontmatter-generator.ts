@@ -3,6 +3,7 @@ import { mergeRowFrontmatter } from "../frontmatter-merge.js";
 import { restoreLinkMarkersInValue } from "../link-restore.js";
 import {
   joinFrontmatter,
+  opensAsFrontmatter,
   splitFrontmatter,
   stringifyFrontmatter,
 } from "../../utils/frontmatter.js";
@@ -12,11 +13,17 @@ export class FrontmatterGenerator implements Processor {
   readonly order = 90;
 
   process(input: ProcessorInput): ProcessorOutput {
-    const properties = input.metadata.properties as Record<string, unknown> | undefined;
+    const content = this.withProperties(input);
+    // 속성이 없는데 본문이 구분선으로 시작하면 그 아래 글이 속성이 된다 — 빈 줄 하나로 떼어 놓는다(P30). push 는
+    // 본문 앞의 빈 줄을 보내지 않는다.
+    const bare = content.trimEnd() === input.content.trimEnd();
+    const guarded = bare && input.context.direction === "pull" && opensAsFrontmatter(content);
+    return { content: guarded ? `\n${content}` : content, metadata: input.metadata };
+  }
 
-    if (!properties || Object.keys(properties).length === 0) {
-      return { content: input.content, metadata: input.metadata };
-    }
+  private withProperties(input: ProcessorInput): string {
+    const properties = input.metadata.properties as Record<string, unknown> | undefined;
+    if (!properties || Object.keys(properties).length === 0) return input.content;
 
     // Pull 시 속성 값에 박힌 위키링크/임베드 보존 마커를 [[...]] 로 복원한다.
     const pull = input.context.direction === "pull";
@@ -33,14 +40,9 @@ export class FrontmatterGenerator implements Processor {
       pull && localContent !== undefined && owned
         ? mergeRowFrontmatter(localContent, normalized, new Set(owned))
         : null;
-    const content = merged
+    return merged
       ? joinFrontmatter(merged, input.content)
       : stringifyFrontmatter(input.content, normalized);
-
-    return {
-      content,
-      metadata: input.metadata,
-    };
   }
 }
 

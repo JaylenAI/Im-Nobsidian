@@ -107,11 +107,23 @@ function itemContentWidth(line: string): number {
   return item ? indentWidth(item[1]!) + item[2]!.length + 1 : -1;
 }
 
-/** 펜스 코드블록을 위에서부터 짝짓는다 — 목록 구조는 보지 않고, 인용 안의 펜스는 펜스로 치지 않는다. */
+/** 목록 표시와 같은 줄에서 시작하는 펜스 — 그룹 1 = 들여쓰기, 2 = 목록 표시와 여백. */
+const LISTED_FENCE_RE = new RegExp(
+  String.raw`^([\t ]*)(${LIST_MARKER_SOURCE}[\t ]+)(?=\`{3}|~{3})`,
+);
+
+/**
+ * 펜스 코드블록을 위에서부터 짝짓는다 — 목록 구조는 보지 않고, 인용 안의 펜스는 펜스로 치지 않는다. `- ```js` 도 여는
+ * 줄이다 — 못 알아보면 닫는 줄이 새 코드를 여는 것으로 보여 멀쩡한 노트를 깨졌다고 했다(P30).
+ */
 function fencedBlocks(lines: readonly string[]): FencedBlock[] {
   const blocks: FencedBlock[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const opening = openCodeFence(lines[i]!);
+    const line = lines[i]!.replace(
+      LISTED_FENCE_RE,
+      (_m, indent: string, marker: string) => indent + " ".repeat(marker.length),
+    );
+    const opening = openCodeFence(line);
     if (!opening) continue;
     let end = i + 1;
     while (end < lines.length && !closesCodeFence(lines[end]!, opening)) end++;

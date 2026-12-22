@@ -18,11 +18,28 @@ describe("media-labels", () => {
     for (const caption of ["", "회의 녹음"]) {
       const link = `[${mediaLabel(kind, caption)}](https://example.com/a)`;
       const match = mediaLinkRe(kind).exec(link);
-      expect(match?.[1]).toBe(caption || kind);
-      expect(match?.[2]).toBe("https://example.com/a");
+      expect(match?.[2]).toBe(caption || kind);
+      expect(match?.[3]).toBe("https://example.com/a");
       expect(MEDIA_LABEL_PREFIX_RE.test(mediaLabel(kind, caption))).toBe(true);
     }
     expect(MEDIA_PLACEHOLDER_CAPTIONS.has(kind)).toBe(true);
+  });
+
+  it("줄을 통째로 차지한 링크만 고른다 — 글 속 링크를 태그로 바꾸면 Notion 이 글자로 보인다", () => {
+    const link = "[🔊 녹음](https://example.com/a)";
+    const matches = (line: string) => mediaLinkRe("audio").test(line);
+    for (const line of [
+      link,
+      `\t${link}`,
+      `> ${link}`,
+      `${link} %%표시%%`,
+      `${link} {color="red"}`,
+    ]) {
+      expect(matches(line), line).toBe(true);
+    }
+    for (const line of [`앞 ${link}`, `${link} 뒤`, `- ${link}`, `| ${link} |`]) {
+      expect(matches(line), line).toBe(false);
+    }
   });
 
   it("다른 종류의 링크는 고르지 않는다 · 옛 동영상 표시도 첨부로 본다", () => {
