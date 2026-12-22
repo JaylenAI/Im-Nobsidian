@@ -7,7 +7,9 @@ import {
   spacedMarker,
 } from "../../constants/markers.js";
 import {
+  indentWidth,
   inlineCodeRanges,
+  LIST_MARKER_SOURCE,
   mapOutsideCode,
   mapOutsideCodeFences,
   mapOutsideInlineCode,
@@ -316,8 +318,14 @@ function isolate(text: string, span: EmbedSpan): string {
 
   // 임베드가 놓인 인용 줄의 접두 — 줄머리 임베드면 lead 가 삼켰고, 글 뒤의 임베드면 줄 앞부분에 있다.
   const prefix = QUOTE_PREFIX_RE.exec(atLineHead ? span.lead : beforeOnLine)?.[0] ?? "";
+  const next = nl === -1 ? null : lineAt(whole, nl + 1);
   const home = calloutHome(whole, lineStart);
   if (home) {
+    const inner = lineAt(whole, lineStart).slice(prefixTo(prefix, home.depth).length);
+    const nextInner = next?.slice(prefixTo(prefix, home.depth).length) ?? null;
+    if (quoteDepthOf(prefix) === home.depth) {
+      home.indent = childIndentOf(inner, nextInner) ?? home.indent;
+    }
     const prevStart = lineStart === 0 ? -1 : whole.lastIndexOf("\n", lineStart - 2) + 1;
     return isolateInCallout(text, {
       prefix,
@@ -326,8 +334,17 @@ function isolate(text: string, span: EmbedSpan): string {
       textAfter: afterOnLine.trim() !== "",
       // 바로 윗줄이 컨테이너의 머리 줄이면 자리표시자가 첫 자식이다 — 끊을 글이 없다.
       prev: prevStart < 0 || prevStart === home.head ? null : lineAt(whole, prevStart),
-      next: nl === -1 ? null : lineAt(whole, nl + 1),
+      next,
     });
+  }
+
+  const item = prefix === "" ? itemIndentAt(whole, lineStart, next) : null;
+  if (item !== null) {
+    const alone = beforeOnLine.trim() === "";
+    // 글이 없는 항목(`- ![[a.png]]`)은 표식 뒤 공백을 남긴다 — `-` 만 남으면 목록이 아니라 글자다.
+    const kept = ITEM_HEAD_ONLY_RE.test(beforeOnLine + span.lead) ? span.lead : "";
+    const rest = afterOnLine.trim() === "" ? "" : `\n\n${item}`;
+    return `${alone ? span.lead : `${kept}\n${item}`}${text}${rest}`;
   }
 
   const tail = afterOnLine.trim() === "" ? "" : "\n\n";
@@ -336,6 +353,49 @@ function isolate(text: string, span: EmbedSpan): string {
 
   const head = beforeOnLine.trim() === "" ? span.lead : "\n\n";
   return `${head}${text}${tail}`;
+}
+
+/** 목록 항목의 머리 — 그룹 1 = 들여쓰기, 2 = 표식과 할 일 칸. */
+const ITEM_HEAD_RE = new RegExp(`^([ \\t]*)(${LIST_MARKER_SOURCE}[ \\t]+(?:\\[.\\][ \\t]+)?)`);
+const ITEM_HEAD_ONLY_RE = new RegExp(`${ITEM_HEAD_RE.source}$`);
+/** 항목의 자식을 들여쓰는 폭 — 표식이 더 넓으면 그 폭이다. */
+const CHILD_INDENT = 4;
+
+/**
+ * 항목 줄이 품을 자식의 들여쓰기 — 바로 아랫줄이 이미 그 항목의 자식이면 그 깊이를 따른다(더 깊으면 자리표시자의
+ * 자식이 되어 함께 지워진다, S-33). 항목 줄이 아니면 null.
+ */
+function childIndentOf(line: string, next: string | null): string | null {
+  const head = ITEM_HEAD_RE.exec(line);
+  if (!head) return null;
+  const [, indent = "", marker = ""] = head;
+  const bullet = /^\S+[ \t]+/.exec(marker)![0];
+  const below = next === null || next.trim() === "" ? "" : LEADING_SPACE_RE.exec(next)![0];
+  return indentWidth(below) >= indentWidth(indent) + bullet.length
+    ? below
+    : indent + " ".repeat(Math.max(CHILD_INDENT, bullet.length));
+}
+
+/**
+ * 목록 항목 속 임베드의 들여쓰기 — 항목 줄이면 자식의 깊이, 항목에 딸린 줄이면 그 줄의 깊이(ADR-077). 목록 밖이면
+ * null. Notion 의 목록 항목은 이미지 · 첨부를 자식으로 품는다. 맨 바깥 줄로 떼면 목록이 끊기고 번호가 1 부터 다시 선다.
+ */
+function itemIndentAt(whole: string, lineStart: number, next: string | null): string | null {
+  const line = lineAt(whole, lineStart);
+  const own = childIndentOf(line, next);
+  if (own !== null) return own;
+  const indent = LEADING_SPACE_RE.exec(line)![0];
+  let width = indentWidth(indent);
+  for (let start = lineStart; width > 0 && start > 0;) {
+    start = whole.lastIndexOf("\n", start - 2) + 1;
+    const above = lineAt(whole, start);
+    if (above.trim() === "") continue;
+    const aboveWidth = indentWidth(LEADING_SPACE_RE.exec(above)![0]);
+    if (aboveWidth >= width) continue;
+    if (ITEM_HEAD_RE.test(above)) return indent;
+    width = aboveWidth;
+  }
+  return null;
 }
 
 /** 임베드를 품은 가장 안쪽 콜아웃 · 토글. */
