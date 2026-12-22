@@ -5,6 +5,8 @@ import { isCompactExport } from "./post-processors/block-spacer.js";
 import { MATH_FENCE_RE, codeLineMask } from "../utils/md-regions.js";
 import { restoreChildTags, type ChildTag } from "./child-tags.js";
 import { nfmV1ToV2, nfmV2ToV1 } from "./nfm-v2.js";
+import { mapOutsideMathAndCode } from "./literal-escapes.js";
+import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
 
 /**
  * push 가 Notion 에 보낼 꼴 — 경로 · 본문 · 속성 · 미룬 코드 · 올릴 파일을 한 글로. 두 노트의 꼴이 같으면
@@ -103,6 +105,8 @@ const DOMAIN_AUTOLINK_RE = /\[([^\][()\s]+\.[^\][()\s]+)\]\(https?:\/\/\1\)/g;
  *   블록 링크(`notion.so/<id>#블록`)는 `app.notion.com/p/<id>#블록` 으로 돌아온다.
  *   받을 때는 볼트 밖 페이지면 `[[notion:<id>|라벨]]` 이었다가 쓴 뒤 그 링크가 된다.
  * - Notion 은 글 속 도메인 꼴 글자(`x.md` · `a.com`)에 같은 주소의 링크를 건다 — 그 링크를 보내도 같다.
+ * - `_기울임_` · `__굵게__` 는 `*` 로 돌아오고, 줄 끝 글자 `\` 는 `\\` 로 돌아온다(P30 — 노트를 한 번 고친 뒤 받으면
+ *   표기가 바뀌었다).
  */
 /** 번역에 쓰는 페이지 id — 북마크 자리 표시의 해시에만 쓰여, 견주는 두 글이 같은 값을 쓰면 된다. */
 const STORED_FORM_PAGE = "00000000000000000000000000000000";
@@ -128,8 +132,53 @@ function storedForm(nfm: string): string {
 const SYNCED_REF_BLOCK_RE =
   /^[\t ]*<synced_block_reference\b[^\n]*>\n[\s\S]*?^[\t ]*<\/synced_block_reference>/gm;
 
+/** `_…_` 강조 — 여닫는 밑줄이 낱말 안에 있지 않고 안쪽 끝이 공백이 아니다(CommonMark). 그룹 1 = 밑줄, 2 = 글. */
+const UNDERSCORE_EMPHASIS_RE = new LookbehindRegExp(
+  /(_{1,3})(?![\s_])((?:\\[^\n]|[^\\\n])*?(?:\\[^\n]|[^\\\s_]))\1(?![_\p{L}\p{N}])/gu,
+  undefined,
+  notAfter(/[\\_\p{L}\p{N}]/u),
+);
+
+/** 코드 · 수식 · 주소 · 태그를 접어 둔 자리와, 접기 전 글의 앞뒤 — 볼트 글에 오지 않는 사용자 영역 글자. */
+const HELD = "\uE000";
+const TEXT_START = "\uE001";
+const TEXT_END = "\uE002";
+const PRIVATE_USE_RE = /[\uE000-\uE002]/;
+
+/** `_강조_` 를 Notion 이 돌려주는 `*강조*` 로. 강조 안에 코드 · 링크가 있어도 되게 그 자리를 접어 두고 본다. */
+function starEmphasis(nfm: string): string {
+  if (!nfm.includes("_") || PRIVATE_USE_RE.test(nfm)) return nfm;
+  const held: string[] = [];
+  const folded = mapOutsideMathAndCode(nfm, (text) => `${TEXT_START}${text}${TEXT_END}`)
+    .split(PRIVATE_USE_RE)
+    // 홀수째가 글이다 — 짝수째는 글 사이에 낀 코드 · 수식 · 주소 · 태그.
+    .map((part, i) =>
+      i % 2 === 1
+        ? part
+        : part.replace(/[^\n]+/g, (opaque) => {
+            held.push(opaque);
+            return HELD;
+          }),
+    )
+    .join("");
+  let next = 0;
+  return starUnderscores(folded).replaceAll(HELD, () => held[next++]!);
+}
+
+/** 굵게 안의 기울임처럼 겹친 강조는 안으로 들어가며 바꾼다. */
+function starUnderscores(text: string): string {
+  return text.replace(UNDERSCORE_EMPHASIS_RE, (_match, bar: string, inner: string) => {
+    const stars = "*".repeat(bar.length);
+    return `${stars}${starUnderscores(inner)}${stars}`;
+  });
+}
+
+/** 홀수 개의 `\` 로 끝나는 줄 — 마지막 것은 뒤에 escape 할 글자가 없는 글자다. */
+const LAST_BACKSLASH_RE = /^((?:[^\\\n]|\\[^\n])*)\\$/gm;
+
 function sameInNotion(nfm: string): string {
-  return nfm
+  return starEmphasis(nfm)
+    .replace(LAST_BACKSLASH_RE, "$1\\\\")
     .replace(SYNCED_REF_URL_RE, "$1$2")
     .replace(PENDING_NOTION_LINK_RE, "[$2](https://www.notion.so/$1)")
     .replace(NOTION_PAGE_URL_RE, "https://www.notion.so/$1")

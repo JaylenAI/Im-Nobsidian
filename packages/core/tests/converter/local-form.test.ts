@@ -131,10 +131,13 @@ describe("pull — 되살리지 않는 노트", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("받은 글이 frontmatter 처럼 보이지만 읽지 못하면 — 받은 글 그대로", () => {
-    // Notion 의 구분선 · 문단이 frontmatter 모양으로 받아진 노트. 읽지 못하는 노트끼리는 꼴을 견줄 수 없다 —
-    // 견주면 로컬 문단이 Notion 에서 고친 문단을 덮는다.
-    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe("---\na: [\n---\n\n문단 둘\n");
+  it("구분선으로 시작하는 본문 — 속성으로 읽히지 않게 빈 줄을 앞에 두고 받는다", () => {
+    // 예전에는 `---` 사이 글이 노트의 속성이 됐다 — 읽지 못하는 YAML 이면 속성 전체가 깨지고, 다음 push 는 그
+    // 글을 본문에서 뺐다(P30).
+    expect(pull("---\na: [\n---\n문단 둘", "문단 하나\n")).toBe(
+      "\n---\n\na: [\n\n---\n\n문단 둘\n",
+    );
+    expect(pull("---\nkey: 값\n---\n문단")).toBe("\n---\n\nkey: 값\n\n---\n\n문단\n");
   });
 });
 

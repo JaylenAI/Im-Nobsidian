@@ -1,3 +1,4 @@
+import { opensAsFrontmatter } from "../utils/frontmatter.js";
 import { codeLineMask, indentedCodeLineMask } from "../utils/md-regions.js";
 import { alignLines } from "../utils/line-diff.js";
 import { alignNoteLines } from "./comments.js";
@@ -42,11 +43,13 @@ export function restoreLocalForm(
 
   const target = sent(pulled);
   if (sent(note) === target) return note;
+  // 구분선으로 시작하는 본문 앞의 빈 줄(`FrontmatterGenerator`)은 지우지 않는다 — 지우면 그 아래 글이 속성이 된다.
+  const guarded = (text: string, form = sent(text)) => `${opensAsFrontmatter(text)}\n${form}`;
 
   const { slots, spots } = alignBlocks(splitBlocks(note), splitBlocks(pulled));
   const lines = Math.max(note.split("\n").length, pulled.split("\n").length);
   const limit = Math.min(TRIAL_LIMIT, Math.floor(TRIAL_LINE_LIMIT / lines));
-  const trial = new Trial(sent, target, slots, limit - 2);
+  const trial = new Trial(guarded, guarded(pulled, target), slots, limit - 2);
   // 모두 로컬 글로 바꾼 노트는 위에서 봤다.
   const failed = trial.bisect(spots, (group, local) => {
     for (const spot of group) trial.slots[spot.slot] = [...(local ? spot.local : spot.pulled)];
@@ -235,10 +238,13 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
  * 한 줄씩 짝짓는다. 남는 줄은 한쪽만의 조각이다 — 콜아웃 속 문단 경계(`>`)처럼 로컬에만 있는 줄도 Notion 에서
  * 고친 이웃 줄과 따로 넣어 본다. 다만 로컬에만 남는 줄이 여럿이면 한 조각으로 묶는다 — Notion 에서 함께 지운
  * 줄(문단과 그 앞 빈 줄)을 따로 넣어 보면 보낼 꼴을 바꾸지 않는 빈 줄만 되살아나 빈 줄이 는다.
+ *
+ * @param separates 받은 줄 `j` 가 남겨야 하는 빈 줄인가({@link separatingBlanks}).
  */
 function pieces(
   local: readonly string[],
   pulled: readonly string[],
+  separates: (j: number) => boolean,
 ): Array<readonly [own: readonly string[], theirs: readonly string[]]> {
   const { match } = alignNoteLines(local, pulled);
   const out: Array<readonly [readonly string[], readonly string[]]> = [];
@@ -249,7 +255,9 @@ function pieces(
     const paired = Math.min(pending.length, theirs.length);
     for (let k = 0; k < paired; k++) out.push([[pending[k]!], [theirs[k]!]]);
     if (pending.length > paired) out.push([pending.slice(paired), []]);
-    for (let k = paired; k < theirs.length; k++) out.push([[], [theirs[k]!]]);
+    for (let k = paired; k < theirs.length; k++) {
+      out.push([separates(j + k) ? [theirs[k]!] : [], [theirs[k]!]]);
+    }
     pending = [];
     j = to;
   };
@@ -265,6 +273,27 @@ function pieces(
   });
   zip(pulled.length);
   return out;
+}
+
+/**
+ * 받은 글에만 있는 빈 줄 가운데 지우면 안 되는 것 — 앞뒤 글이 로컬 노트에서 붙어 있던 두 줄이 아니면 남긴다.
+ *
+ * Notion 은 빈 줄을 버려 지워도 보낼 꼴이 같다. 예전에는 그래서 늘 지웠다 — Notion 에서 문단을 고치고 그 아래 새 문단을
+ * 쓰면 볼트에서 둘이 한 문단으로 붙고, 새 구분선은 앞 문단을 제목으로 만들었다(P30).
+ */
+function separatingBlanks(local: readonly string[], pulled: readonly string[]): boolean[] {
+  const { match } = alignNoteLines(local, pulled);
+  /** 받은 줄마다 짝인 로컬 줄. */
+  const from = new Map(match.flatMap((j, i) => (j >= 0 ? [[j, i] as const] : [])));
+  const filled = pulled.flatMap((line, j) => (BLANK_LINE_RE.test(line) ? [] : [j]));
+  let next = 0;
+  return pulled.map((line, j) => {
+    if (!BLANK_LINE_RE.test(line)) return false;
+    while (next < filled.length && filled[next]! < j) next++;
+    const before = from.get(filled[next - 1] ?? -1);
+    const after = from.get(filled[next] ?? -1);
+    return before === undefined || after !== before + 1;
+  });
 }
 
 /** 넣어 볼 줄 — 맞으면 남기고 true, 아니면 되돌리고 false. */
@@ -427,12 +456,14 @@ class Trial {
       readonly local: readonly string[];
       readonly pulled: readonly string[];
     }> = [];
+    const separates = separatingBlanks(local, pulled);
     forEachRun(
       local,
       pulled,
       (_i, j) => chosen.push([pulled[j]!]),
       (i, nextI, j, nextJ) => {
-        for (const [own, theirs] of pieces(local.slice(i, nextI), pulled.slice(j, nextJ))) {
+        const run = pieces(local.slice(i, nextI), pulled.slice(j, nextJ), (k) => separates[j + k]!);
+        for (const [own, theirs] of run) {
           chosen.push([...theirs]);
           if (!sameLines(own, theirs)) {
             spots.push({ index: chosen.length - 1, local: own, pulled: theirs });

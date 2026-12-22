@@ -555,12 +555,16 @@ const EDITED_LINE_SEARCH_LIMIT = 400;
  * 2. 맞춘 줄 사이에서 비슷한 줄을 차례로 고친 줄로 맞춘다 — 원격에서 고친 문단의 주석이 그 문단에 남는다.
  * 3. 맞춘 줄 사이의 나머지(빈 줄)를 맞춘다.
  *
+ * 글머리표 `*` · `+` · `-` 는 같은 줄로 본다 — Notion 은 모두 `-` 로 돌려준다. 폭이 같아 줄 속 자리도 그대로다.
+ *
  * 로컬 표기 되살리기(`restoreLocalForm`)도 이것으로 Notion 에서 고친 줄을 짝짓는다.
  */
 export function alignNoteLines(
-  before: readonly string[],
-  after: readonly string[],
+  beforeLines: readonly string[],
+  afterLines: readonly string[],
 ): { match: number[]; edited: boolean[] } {
+  const before = beforeLines.map(dashBullet);
+  const after = afterLines.map(dashBullet);
   const match = new Array<number>(before.length).fill(-1);
   const edited = new Array<boolean>(before.length).fill(false);
   const filledAt = (lines: readonly string[]) =>
@@ -602,6 +606,12 @@ export function alignNoteLines(
     });
   });
   return { match, edited };
+}
+
+const STAR_OR_PLUS_BULLET_RE = /^([\t >]*)[*+](?=[\t ]|$)/;
+
+function dashBullet(line: string): string {
+  return line.replace(STAR_OR_PLUS_BULLET_RE, "$1-");
 }
 
 /** 맞춘 줄 사이의 구간마다 — 옛 줄 `[sFrom, sTo)` · 새 줄 `[pFrom, pTo)`. 한쪽이 비면 건너뛴다. */

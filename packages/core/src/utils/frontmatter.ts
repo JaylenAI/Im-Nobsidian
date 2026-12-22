@@ -293,6 +293,14 @@ export function replaceFrontmatterLines(note: string, lines: readonly string[]):
   return bom + [noteLines[0]!, ...yaml, ...noteLines.slice(close)].join("\n");
 }
 
+/**
+ * 맨 앞이 `---` 이고 닫는 `---` 이 있나 — YAML 로 읽히지 않아도 Obsidian 은 그 사이를 속성으로 본다. 구분선으로
+ * 시작하는 Notion 페이지의 글이 그렇다.
+ */
+export function opensAsFrontmatter(text: string): boolean {
+  return closingLineIndex(text.split("\n")) !== -1;
+}
+
 /** frontmatter 를 닫는 줄의 차례 — `lines` 는 BOM 을 뗀 노트의 줄이다. frontmatter 로 시작하지 않으면 -1. */
 function closingLineIndex(lines: readonly string[]): number {
   if (!OPENING_LINE_RE.test(lines[0]!)) return -1;

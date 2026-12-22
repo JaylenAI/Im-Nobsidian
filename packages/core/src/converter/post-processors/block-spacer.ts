@@ -1,3 +1,4 @@
+import { opensAsFrontmatter } from "../../utils/frontmatter.js";
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { MARKER_BRAND } from "../../constants/markers.js";
 import { CLAMPED_INDENT } from "../callout-indent.js";
@@ -65,10 +66,10 @@ export class BlockSpacer implements Processor {
     if (input.context.direction !== "pull") {
       return { content: input.content, metadata: input.metadata };
     }
-    return {
-      content: respace(input.content, input.metadata.notionExportCompact),
-      metadata: input.metadata,
-    };
+    const spaced = respace(input.content, input.metadata.notionExportCompact);
+    // 맨 앞 빈 줄은 본문의 구분선이 속성을 여는 줄로 읽히지 않게 하는 것이다(`FrontmatterGenerator`) — 남긴다.
+    const guarded = opensAsFrontmatter(spaced) && !opensAsFrontmatter(input.content);
+    return { content: guarded ? `\n${spaced}` : spaced, metadata: input.metadata };
   }
 }
 
@@ -128,7 +129,9 @@ export function respace(content: string, sourceCompact?: boolean): string {
   // 압축형 감지 휴리스틱(플래그 미지정 시 폴백) — 간격이 이미 있는 문서는 손대지 않는다.
   // sourceCompact === true 면 orchestrator 가 원시 export 로 이미 판정했으므로 건너뛴다
   // (enhanced 변환이 끼운 빈 줄이 휴리스틱을 오판시키는 것을 차단, D1).
-  if (sourceCompact === undefined && hasBlankOutsideFences(lines, start)) return content;
+  // 글 앞의 빈 줄은 간격이 아니다(`FrontmatterGenerator` 가 구분선 앞에 둔다).
+  const firstText = lines.findIndex((line, i) => i >= start && !isBlankLine(line));
+  if (sourceCompact === undefined && hasBlankOutsideFences(lines, firstText)) return content;
 
   const body = spaceBlocks(lines.slice(start));
   const tail = content.endsWith("\n") ? "\n" : "";

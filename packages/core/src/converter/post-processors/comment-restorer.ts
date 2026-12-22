@@ -1,6 +1,7 @@
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { restoreComments } from "../comments.js";
 import { liftHeadingMarkers } from "../heading-markers.js";
+import { listedCodeToChildren } from "../listed-code.js";
 
 /**
  * 받기 직전의 로컬 노트(`localContent`)에서 주석을 되살린다 — 주석은 Notion 에 없는 로컬 글이다(S-29).
@@ -21,9 +22,10 @@ export class CommentRestorer implements Processor {
     if (input.context.direction !== "pull" || local === undefined) {
       return { content: input.content, metadata: input.metadata };
     }
-    // 받은 글은 아직 제목 줄 끝에 마커가 있다(내리기는 140) — 로컬 노트도 같은 꼴로 맞춰 줄을 견준다.
+    // 받은 글은 아직 제목 줄 끝에 마커가 있고(내리기는 140) 목록 첫 줄의 코드는 제 줄에 있다 — 로컬 노트도 같은 꼴로
+    // 맞춰 줄을 견준다. 맞지 않으면 주석이 항목과 그 코드 사이로 들어갔다(P30).
     return {
-      content: restoreComments(input.content, liftHeadingMarkers(local)),
+      content: restoreComments(input.content, listedCodeToChildren(liftHeadingMarkers(local))),
       metadata: input.metadata,
     };
   }
