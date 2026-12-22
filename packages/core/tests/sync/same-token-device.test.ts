@@ -3,8 +3,8 @@
  * 고치면 수정 시각 · 편집자가 우리 쓰기와 같다. 봇 규칙(«편집자가 그대로 이 봇이면 바뀌지 않았다», ADR-017)은 그 쓰기를
  * 놓쳐, pull 은 받지 않았고 push 는 그 위에 덮어썼다.
  *
- * 지난 본문 지문이 있으면 봇 규칙을 믿지 않고 내용으로 확인한다. 지문이 없으면(만든 뒤 다시 맞추지 않은 페이지) 예전처럼
- * 봇 규칙으로 가른다 — 확인할 것이 없다.
+ * 지난 본문 지문이 있으면 봇 규칙을 믿지 않고 내용으로 확인한다. 새로 만든 페이지도 지문을 적는다(P30) — 적지 않던 때는
+ * 만든 분 안의 쓰기를 놓쳤다. 한 번에 아주 많이 만든 페이지만 예전처럼 봇 규칙으로 가른다.
  *
  * 기기 둘: 볼트 · 상태 DB 는 따로, Notion(같은 토큰 · 같은 봇)은 하나.
  */
@@ -115,6 +115,56 @@ describe("같은 토큰을 쓰는 다른 기기의 같은 분 쓰기", () => {
       expect.objectContaining({ path: "Note.md", error: expect.stringContaining("pull") }),
     ]);
     expect(notion.pages.get(pageId)!.body).toContain("끝 줄 B");
+  });
+
+  /** A 가 만든 바로 그 분 안에 B 가 받아 고쳐 올린다. */
+  async function deviceBWritesWhenCreated() {
+    const a = device();
+    const b = device();
+    at("10:00:05");
+    a.vault.write("Note.md", "첫 줄\n\n끝 줄\n");
+    expect(await a.sync.push()).toMatchObject({ created: 1, failed: [] });
+    at("10:00:15");
+    expect(await b.sync.pull()).toMatchObject({ created: 1, failed: [] });
+    b.vault.write("Note.md", b.vault.read("Note.md")!.replace("끝 줄", "끝 줄 B"));
+    expect(await b.sync.push()).toMatchObject({ updated: 1, failed: [] });
+    const pageId = a.db.getByPath("Note.md")!.notionPageId!;
+    expect(notion.pages.get(pageId)!.body).toContain("끝 줄 B");
+    at("10:00:40");
+    return { a, pageId };
+  }
+
+  it("만든 분 안의 B 의 쓰기도 A 의 pull 이 받는다", async () => {
+    const { a } = await deviceBWritesWhenCreated();
+
+    expect(await a.sync.pull()).toMatchObject({ updated: 1, conflicts: [], failed: [] });
+    expect(a.vault.read("Note.md")).toContain("끝 줄 B");
+  });
+
+  it("만든 분 안의 B 의 쓰기를 A 의 push 가 덮지 않는다", async () => {
+    const { a, pageId } = await deviceBWritesWhenCreated();
+    a.vault.write("Note.md", "첫 줄 A\n\n끝 줄\n");
+
+    const pushed = await a.sync.push();
+
+    expect(pushed.failed).toEqual([
+      expect.objectContaining({ path: "Note.md", error: expect.stringContaining("pull") }),
+    ]);
+    expect(notion.pages.get(pageId)!.body).toContain("끝 줄 B");
+  });
+
+  it("만든 페이지를 다시 읽지 못해도 만든 것은 그대로다", async () => {
+    const a = device();
+    at("10:00:05");
+    a.vault.write("Note.md", "첫 줄\n");
+    notion.client.getPageMarkdown.mockRejectedValueOnce(new Error("503"));
+
+    expect(await a.sync.push()).toMatchObject({ created: 1, failed: [] });
+
+    expect(a.db.getByPath("Note.md")).toMatchObject({
+      status: "synced",
+      notionBodyFingerprint: null,
+    });
   });
 
   it("같은 분 안의 내 쓰기만 있으면 예전처럼 다시 받지 않고 바로 올린다", async () => {

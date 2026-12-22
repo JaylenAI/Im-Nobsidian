@@ -1812,9 +1812,9 @@ export class PagePusher {
    * 만든 페이지를 마저 채운다 — 버려진 맨 앞 제목을 되살리고, 자리표시로 보낸 코드를 채우고(S-22),
    * 첨부를 올린다. 호출측이 매핑을 먼저 적은 뒤 부른다.
    *
-   * @returns 적을 원격 페이지와 본문 지문. 폴더 노트만 지문을 받는다 — 곧 그 아래에 노트가 생겨
-   *   수정 시각이 바뀌므로, 다음 push 가 본문이 그대로임을 지문으로 확인한다(자식은 지문에 들지
-   *   않는다). 다른 노트의 페이지는 이 도구가 쓰는 한 편집자가 봇으로 남아 지문 없이 가른다.
+   * @returns 적을 원격 페이지와 본문 지문. 같은 토큰을 쓰는 다른 기기가 같은 분 안에 고친 글은 수정 시각 · 편집자로
+   *   가려지지 않아, 지문이 없으면 다음 push 가 덮어썼다. 한 번에 많이 만들 때는 일부만
+   *   받는다({@link RunObservation.takeCreateFingerprint}). 폴더 노트는 늘 받는다 — 곧 그 아래에 노트가 생겨 수정 시각이 바뀐다(자식은 지문에 들지 않는다).
    */
   private async finishCreatedPage(
     recordId: string,
@@ -1852,8 +1852,24 @@ export class PagePusher {
       ])) ?? page;
     const bodyFingerprint = isFolderNotePath(path)
       ? await this.drift.remoteBodyFingerprintOf(created.page.id)
-      : null;
+      : await this.fingerprintOfCreated(created.page.id, path);
     return { page, bodyFingerprint };
+  }
+
+  /** 새 페이지의 본문 지문. 받지 못해도 만든 것은 그대로다 — 지문 없이 봇 규칙으로 가른다. */
+  private async fingerprintOfCreated(pageId: string, path: string): Promise<string | null> {
+    if (this.config.conversion.preferMarkdownApi === false) return null;
+    if (!this.observation.takeCreateFingerprint()) return null;
+    try {
+      return await this.drift.remoteBodyFingerprintOf(pageId);
+    } catch (error) {
+      getLogger().warn(
+        `[Im-Nobsidian] 만든 페이지를 다시 읽지 못함 — 같은 분 안의 다른 기기 편집을 가리지 못한다 (${path}): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
   }
 
   /**
