@@ -14,7 +14,7 @@ import {
 } from "../../utils/md-regions.js";
 import { encodeMarkerTarget } from "../marker-url.js";
 import { mediaLabel } from "../media-labels.js";
-import { pushContainerKind } from "../container-head.js";
+import { CALLOUT_HEAD_LINE_RE, pushContainerKind } from "../container-head.js";
 import { LookbehindRegExp } from "../../utils/lookbehind.js";
 
 /**
@@ -405,12 +405,13 @@ function calloutHome(whole: string, lineStart: number): CalloutHome | null {
   let home: CalloutHome | null = null;
   for (let depth = 1; ; depth++) {
     const kind = pushContainerKind(lines[0]!);
-    if (kind === null) return home;
+    // 접기 표시 없는 `[!toggle]` · `[!tab]` — 변환기가 컨테이너로 보지 않는다.
+    if (kind === null && CALLOUT_HEAD_LINE_RE.test(lines[0]!)) return home;
     const quote = `${LEADING_SPACE_RE.exec(lines[0]!)![0]}>`;
     const body = lines.slice(1).map((line) => stripQuote(line, quote));
     if (body.includes(null)) return home;
     const indent = LEADING_SPACE_RE.exec(body.at(-1) ?? "")![0];
-    home = { depth, toggle: kind === "toggle", head: starts[first]!, indent };
+    home = { depth, toggle: kind === "toggle", head: kind ? starts[first]! : -1, indent };
 
     // 안쪽 블록 — 이 줄에서 위로 인용 줄이 이어지는 데까지. 이 줄이 인용 밖이면 이 컨테이너의 직속 줄이다.
     let top = body.length - 1;
@@ -421,10 +422,9 @@ function calloutHome(whole: string, lineStart: number): CalloutHome | null {
   }
 }
 
-/** 컨테이너 본문 줄에서 인용 한 겹을 뗀다 — `> ` 꼴이 아니면(본문이 끊긴 줄) null. */
+/** 컨테이너 본문 줄에서 인용 한 겹을 뗀다 — 들여쓰기가 다른 줄이면 null. */
 function stripQuote(line: string, quote: string): string | null {
-  if (line === quote) return "";
-  return line.startsWith(`${quote} `) ? line.slice(quote.length + 1) : null;
+  return line.startsWith(quote) ? line.slice(quote.length).replace(/^ /, "") : null;
 }
 
 /** `start` 에서 시작하는 줄 — 줄바꿈은 빼고. */

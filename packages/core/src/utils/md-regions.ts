@@ -273,6 +273,7 @@ export function codeLineMask(content: string): boolean[] {
 
 /** 목록 항목 줄 — 줄머리 세 칸까지(네 칸이면 들여쓴 코드다). */
 const TOP_LIST_ITEM_RE = new RegExp(String.raw`^ {0,3}${LIST_MARKER_SOURCE}(?:[\t ]|$)`);
+const EMPTY_QUOTE_LINE_RE = /^ {0,3}>[\t >]*$/;
 /** 들여쓴 코드의 폭 — CommonMark 는 네 칸(탭 하나)부터 코드로 읽는다. */
 const INDENTED_CODE_WIDTH = 4;
 
@@ -297,6 +298,8 @@ export function indentedCodeLineMask(content: string): boolean[] {
       continue;
     }
     const width = indentWidth(/^[\t ]*/.exec(line)![0]);
+    // 빈 인용 줄(`>`)은 인용의 문단을 끝낸다 — 뒤의 들여쓴 줄은 그 문단에 이어지지 않는다.
+    if (i > 0 && !inFence[i - 1] && EMPTY_QUOTE_LINE_RE.test(lines[i - 1]!)) afterBlank = true;
     if (inFence[i]) {
       inCode = false;
       if (width === 0) inList = false;
