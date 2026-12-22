@@ -30,6 +30,12 @@ import { MARKER_LABEL_CAPTURE } from "./marker-url.js";
 /** notion page id → 볼트 파일 경로. 미추적이면 null. */
 export type NotionIdToPath = (id: string) => string | null;
 
+/**
+ * 노트로 가는 링크에 적을 대상 글자 — 이름, 이름만으로는 다른 노트가 열리면 볼트 경로. 아직 정할 수 없으면 null 이고 링크를
+ * 미뤄 둔다(`NoteLinks.linkTo`).
+ */
+export type LinkTextOf = (path: string) => string | null;
+
 export interface NotionIdWikilinkResolution {
   markdown: string;
   /** 실제로 `[[제목]]` 으로 바뀐 링크 수 — 호출자가 로그·통계에 그대로 쓴다. */
@@ -107,18 +113,25 @@ function pendingBlockLinkPattern(label: string, escape: (text: string) => string
   );
 }
 
+/** 경로로 적은 링크에 별칭이 없으면 노트 이름을 별칭으로 — 화면에 경로가 보이지 않게. */
+function noteLink(target: string, path: string, label: string | undefined): string {
+  const name = wikilinkTitleFromPath(path);
+  return formatWikilink(target, label === undefined && target !== name ? name : label);
+}
+
 export function resolveNotionIdWikilinks(
   markdown: string,
   lookup: NotionIdToPath,
+  linkTextOf: LinkTextOf = wikilinkTitleFromPath,
 ): NotionIdWikilinkResolution {
   let resolved = 0;
   const out = markdown.replace(
     NOTION_ID_WIKILINK_RE,
     (match, id: string, separator: string | undefined, rawAlias: string | undefined) => {
       const path = lookup(id);
-      if (!path) return match;
+      const base = path ? linkTextOf(path) : null;
+      if (!path || base === null) return match;
       resolved++;
-      const base = wikilinkTitleFromPath(path);
       // 라벨이 id 그 자체면 별칭이 아니다 — 라벨 없는 링크를 격하했다가 되돌아온
       // 형태다(degradeUnresolvedNotionIdWikilinks 참조). `[[대상|26d2…]]` 로
       // 굳으면 사람이 읽을 수 없는 링크가 된다.
@@ -126,7 +139,7 @@ export function resolveNotionIdWikilinks(
       // 별칭은 push 가 라벨 달린 페이지 링크로 실어 보낸 `[[대상|별칭]]` 의 별칭이다 —
       // 대상만 역조회로 채우고 별칭은 그대로 살려야 왕복이 닫힌다. 별칭이 대상 제목과
       // 같을 때 접는 규칙은 `formatWikilink` 가 갖는다(위키링크 출구는 하나뿐이다).
-      const link = formatWikilink(base, alias);
+      const link = noteLink(base, path, alias);
       // 노트 이름에는 `|` 를 쓸 수 없어 첫 `|` 가 별칭 구분자다.
       return separator === "\\|" ? link.replace("|", separator) : link;
     },
@@ -219,13 +232,15 @@ const NOTION_RELATIVE_PAGE_LINK_RE =
 export function resolveNotionRelativePageLinks(
   markdown: string,
   lookup: NotionIdToPath,
+  linkTextOf: LinkTextOf = wikilinkTitleFromPath,
 ): NotionIdWikilinkResolution {
   let resolved = 0;
   const out = markdown.replace(NOTION_RELATIVE_PAGE_LINK_RE, (match, label: string, id: string) => {
     const path = lookup(id);
-    if (!path) return match;
+    const base = path ? linkTextOf(path) : null;
+    if (!path || base === null) return match;
     resolved++;
-    return formatWikilink(wikilinkTitleFromPath(path), label);
+    return noteLink(base, path, label);
   });
   return { markdown: out, resolved };
 }
@@ -302,6 +317,7 @@ export function resolveNotionBlockLinks(
   lookup: NotionIdToPath,
   anchorOf: (blockId: string) => string | null,
   selfPageId: string | null = null,
+  linkTextOf: LinkTextOf = wikilinkTitleFromPath,
 ): NotionIdWikilinkResolution {
   let resolved = 0;
   const self = selfPageId === null ? null : compactId(selfPageId);
@@ -310,12 +326,15 @@ export function resolveNotionBlockLinks(
     (match, label: string, pageId: string, blockId: string, offset: number) => {
       const path = lookup(pageId);
       const anchor = anchorOf(compactId(blockId));
-      if (!path || !anchor) return match;
+      const own = compactId(pageId) === self;
+      const note = own ? "" : path && linkTextOf(path);
+      if (!path || !anchor || note === null) return match;
       resolved++;
-      const note = compactId(pageId) === self ? "" : wikilinkTitleFromPath(path);
       // Notion 은 글자의 `>` · `^` 를 `\>` · `\^` 로 돌려준다(2026-10-30 실측).
       const text = label.replace(/\\([>^])/g, "$1");
-      const written = anchorTargetOfDisplay(text, noteForms(path, note === ""), anchor);
+      // 이름만으로 다른 노트가 열리면 글자가 그 경로일 때만 글자대로 — 아니면 글자를 별칭으로 적는다.
+      const byName = own || note === wikilinkTitleFromPath(path);
+      const written = anchorTargetOfDisplay(text, byName ? noteForms(path, own) : [note], anchor);
       const link = written ? formatWikilink(written) : formatWikilink(`${note}#${anchor}`, text);
       // 표 칸에서는 별칭 구분자가 `\|` 다 — 노트 이름 · 제목 글자에는 `|` 가 없어 첫 `|` 가 구분자다.
       const line = markdown.slice(markdown.lastIndexOf("\n", offset) + 1, offset);

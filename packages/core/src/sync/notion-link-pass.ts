@@ -31,6 +31,8 @@ import { isMarkdownPath } from "../utils/markdown-path.js";
  * 블록 링크(`notion.so/<페이지>#<블록>`)는 `blockAnchors` 로 블록을 읽어 `[[노트#제목]]` 으로 되돌린다 — 변환 때
  * 아직 받지 않은 페이지로 가는 것이다.
  *
+ * @param linkTextOf 노트(`path`)로 가는 링크를 `source` 에 적을 글자 — 이름이 같은 노트가 여럿이면 경로다(ADR-075).
+ * @param localForm 링크를 푼 노트에 원본의 표기를 되살린다(`LocalForms.restore`).
  * @returns 푼 링크 수.
  */
 export async function resolveNotionLinks(
@@ -39,6 +41,8 @@ export async function resolveNotionLinks(
   paths: string[],
   pageTitle?: (pageId: string) => Promise<string | null>,
   blockAnchors?: (blockIds: string[]) => Promise<ReadonlyMap<string, string>>,
+  linkTextOf: (path: string, source: string) => string | null = wikilinkTitleFromPath,
+  localForm: (pageId: string, content: string) => string = (_pageId, content) => content,
 ): Promise<number> {
   let totalResolved = 0;
   let totalDegraded = 0;
@@ -67,12 +71,13 @@ export async function resolveNotionLinks(
     try {
       let content = await vaultFs.readFile(filePath);
       let changed = false;
+      const linkText = (path: string) => linkTextOf(path, filePath);
 
       // 변환 시점 패스(resolveNotionIdWikilinks)와 **같은 함수**를 쓴다. 자체 정규식을
       // 두던 시절엔 별칭 달린 `[[notion:<id>|별칭]]` 을 아예 매치하지 못해, 같은 pull
       // 안에서 나중에 만들어진 대상을 가리키는 링크가 대상이 볼트에 실재하는데도
       // 끊긴 채 남았다(실볼트 2건).
-      const idPass = resolveNotionIdWikilinks(content, notionIdToPath);
+      const idPass = resolveNotionIdWikilinks(content, notionIdToPath, linkText);
       content = idPass.markdown;
       if (idPass.resolved > 0) {
         totalResolved += idPass.resolved;
@@ -83,7 +88,7 @@ export async function resolveNotionLinks(
       // 여기 인라인 정규식으로 두던 시절엔 같은 규칙을 두 번 적는 대가를 치렀다 —
       // 자기별칭 접기를 빠뜨려 `[[X|X]]` 45건이 굳었고(R10-C), 격하도 빠뜨려 볼트
       // 밖 페이지를 가리키는 상대링크 89건이 끊긴 채 남았다(R10-D).
-      const urlPass = resolveNotionRelativePageLinks(content, notionIdToPath);
+      const urlPass = resolveNotionRelativePageLinks(content, notionIdToPath, linkText);
       content = urlPass.markdown;
       if (urlPass.resolved > 0) {
         totalResolved += urlPass.resolved;
@@ -98,6 +103,7 @@ export async function resolveNotionLinks(
           notionIdToPath,
           (id) => anchors.get(id) ?? null,
           stateDb.getByPath(filePath)?.notionPageId ?? null,
+          linkText,
         );
         content = blockPass.markdown;
         if (blockPass.resolved > 0) {
@@ -140,6 +146,8 @@ export async function resolveNotionLinks(
       }
 
       if (changed) {
+        const pageId = stateDb.getByPath(filePath)?.notionPageId;
+        if (pageId) content = localForm(pageId, content);
         await vaultFs.writeFile(filePath, content);
         // 링크 정규화로 디스크 내용이 바뀌었으므로 해당 sync record 의 해시·스냅샷·stat
         // 을 새 내용으로 재동기화한다. 이걸 빠뜨리면 디스크(위키링크 형태)와 저장 해시

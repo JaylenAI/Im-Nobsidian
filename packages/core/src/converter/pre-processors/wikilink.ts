@@ -1,4 +1,5 @@
 import type {
+  ConversionContext,
   Processor,
   ProcessorInput,
   ProcessorOutput,
@@ -8,13 +9,8 @@ import type {
 import { WIKILINK_PROTOCOL } from "../../constants/markers.js";
 import { computeAnchor, mapOutsideCode } from "../../utils/md-regions.js";
 import { encodeMarkerTarget } from "../marker-url.js";
-import {
-  anchorDisplay,
-  notionBlockUrl,
-  splitAnchor,
-  type AnchorLookup,
-  type AnchorMiss,
-} from "../anchor-links.js";
+import { anchorDisplay, notionBlockUrl, splitAnchor, type AnchorMiss } from "../anchor-links.js";
+import { wikilinkTitleFromPath } from "../../utils/wikilink-title.js";
 import { LookbehindRegExp, notAfter } from "../../utils/lookbehind.js";
 
 /**
@@ -39,7 +35,8 @@ function withoutTableAliasEscape(target: string): string {
   return target.endsWith("\\") ? target.slice(0, -1) : target;
 }
 
-export type WikilinkResolverFn = (text: string) => WikilinkEntry | null;
+/** 링크 글자가 가리키는 페이지 — `sourcePath` 는 링크를 쓴 노트(이름이 같은 노트가 여럿일 때 고른다). */
+export type WikilinkResolverFn = (text: string, sourcePath?: string) => WikilinkEntry | null;
 
 export class WikilinkResolver implements Processor {
   readonly name = "WikilinkResolver";
@@ -71,18 +68,21 @@ export class WikilinkResolver implements Processor {
           const label = display ?? target;
 
           // 제목 · 블록으로 가는 링크 — 대상 페이지에서 그 블록을 찾으면 블록 링크로 보낸다. 못 찾으면 아래(예전과 같다).
-          const anchored = this.anchorLink(target, display, input.context.anchors);
+          const anchored = this.anchorLink(target, display, input.context);
           if (anchored?.link) return anchored.link;
 
           if (this.resolve) {
-            const entry = this.resolve(target);
+            const entry = this.resolve(target, input.context.filePath);
             if (entry) {
               // Notion page mention 은 라벨을 가질 수 없다 — 항상 대상 페이지의 현재
               // 제목을 렌더한다. 별칭이 붙은 링크를 mention 으로 올리면 `[[A|별칭]]` 의
               // 별칭이 Notion 에서 소실되고 pull 때 `[[A 의 제목]]` 으로 되돌아온다.
               // 별칭이 있을 때만 라벨을 가질 수 있는 일반 페이지 링크로 내보낸다 —
               // Notion 에서 클릭 가능하고, pull 은 id 역조회로 `[[대상|별칭]]` 을 복원한다.
-              if (display !== undefined && display !== target) {
+              // 이름이 같은 노트가 여럿이라 경로로 적고 이름을 별칭으로 단 링크(`[[폴더/회의|회의]]`)는 멘션이다 —
+              // pull 이 그렇게 적는다(ADR-075).
+              const named = display === wikilinkTitleFromPath(entry.obsidianPath);
+              if (display !== undefined && display !== target && !named) {
                 return `[${label}](https://www.notion.so/${entry.notionPageId.replace(/-/g, "")})`;
               }
               return `<mention-page id="${entry.notionPageId}">${label}</mention-page>`;
@@ -121,7 +121,7 @@ export class WikilinkResolver implements Processor {
   private anchorLink(
     target: string,
     display: string | undefined,
-    anchors: AnchorLookup | undefined,
+    { anchors, filePath }: Pick<ConversionContext, "anchors" | "filePath">,
   ):
     | { readonly link: string; readonly miss?: never }
     | { readonly link?: never; readonly miss: AnchorMiss }
@@ -129,7 +129,9 @@ export class WikilinkResolver implements Processor {
     const split = anchors ? splitAnchor(target) : null;
     if (!anchors || !split) return null;
     const pageId =
-      split.note === "" ? anchors.selfPageId : (this.resolve?.(split.note)?.notionPageId ?? null);
+      split.note === ""
+        ? anchors.selfPageId
+        : (this.resolve?.(split.note, filePath)?.notionPageId ?? null);
     if (!pageId) return { miss: "page" };
     const blockId = anchors.blockOf(pageId, split.anchor);
     if (!blockId) return { miss: "block" };

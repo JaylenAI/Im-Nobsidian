@@ -1,4 +1,5 @@
 import { splitAnchor } from "../converter/anchor-links.js";
+import type { WikilinkResolverFn } from "../converter/pre-processors/wikilink.js";
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { PreserveMarker } from "../types/convert.js";
 import type { SyncRecord } from "../types/sync.js";
@@ -20,25 +21,27 @@ import type { SyncRecord } from "../types/sync.js";
  * - 없음 — v0.18 까지 적은 마커. 페이지가 있으면 한 번 다시 보낸다 — 다시 적힌 마커에는 까닭이 붙는다
  *
  * @param pushed 이번 push 가 올린 노트 경로
+ * @param resolve 링크가 가리키는 페이지 — push 가 변환에 쓴 것과 같은 것
  * @returns 다시 보낼 노트 경로 — 경로 순
  */
 export function notesWithResolvableWikilinks(
   stateDb: IStateDB,
   pushed: ReadonlySet<string> = new Set(),
+  resolve: WikilinkResolverFn = (text) => stateDb.resolveWikilink(text),
 ): string[] {
   const paths: string[] = [];
   for (const record of stateDb.getAll()) {
     if (!record.notionPageId || record.status !== "synced") continue;
     const resolvable = stateDb
       .getPreserveMarkers(record.obsidianPath)
-      .some((marker) => marker.type === "wikilink" && resolvesNow(stateDb, record, marker, pushed));
+      .some((marker) => marker.type === "wikilink" && resolvesNow(resolve, record, marker, pushed));
     if (resolvable) paths.push(record.obsidianPath);
   }
   return paths.sort();
 }
 
 function resolvesNow(
-  stateDb: IStateDB,
+  resolve: WikilinkResolverFn,
   record: SyncRecord,
   marker: PreserveMarker,
   pushed: ReadonlySet<string>,
@@ -46,8 +49,8 @@ function resolvesNow(
   const text = marker.params.text;
   if (text === undefined) return false;
   const split = splitAnchor(text);
-  if (!split) return stateDb.resolveWikilink(text) !== null;
-  const target = split.note === "" ? null : stateDb.resolveWikilink(split.note);
+  if (!split) return resolve(text, record.obsidianPath) !== null;
+  const target = split.note === "" ? null : resolve(split.note, record.obsidianPath);
   if (split.note !== "" && target === null) return false;
   switch (marker.params.anchor) {
     case "page":

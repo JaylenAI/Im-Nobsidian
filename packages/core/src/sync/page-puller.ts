@@ -21,6 +21,7 @@ import {
   notionBlockLinkIds,
   resolveNotionBlockLinks,
   resolveNotionIdWikilinks,
+  type LinkTextOf,
   sameAsPendingLinks,
 } from "../converter/notion-id-links.js";
 import { readBlockAnchors } from "./block-anchors.js";
@@ -35,7 +36,7 @@ import {
 import type { PropertyMapper } from "../notion/property-mapper.js";
 import type { IStateDB } from "../state/state-db-interface.js";
 import type { Config } from "../types/config.js";
-import type { PreserveMarker } from "../types/convert.js";
+import type { ConversionContext, PreserveMarker } from "../types/convert.js";
 import type { Conflict, RemoteChange, SyncRecord } from "../types/sync.js";
 import { inClaimOrder, pagePathCandidates } from "../utils/db-row-path.js";
 import { computeHash } from "../utils/hash.js";
@@ -66,6 +67,8 @@ import type { RemoteDriftChecker } from "./remote-drift.js";
 import { remoteBodyFingerprint } from "./remote-observation.js";
 import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import type { RunObservation } from "./run-observation.js";
+import type { LocalForms } from "./local-forms.js";
+import type { NoteLinks } from "./note-links.js";
 import { readLocalNote, type VaultFS } from "./vault-fs.js";
 import {
   findUntrackedNote,
@@ -164,6 +167,8 @@ export class PagePuller {
     private readonly detector: RemoteDetector,
     private readonly discovery: DatabaseDiscovery,
     private readonly fileHandler: FileHandler,
+    private readonly noteLinks: NoteLinks,
+    private readonly localForms: LocalForms,
     /** 메타 DB(ADR-061) — 없으면 받기 직전의 로컬 노트로만 로컬 표기를 되살린다. */
     private readonly metaStore?: NotionMetaStore,
   ) {}
@@ -1059,23 +1064,22 @@ export class PagePuller {
     }
 
     const markers = input.local?.markers ?? [];
-    const content = this.pipeline.convertToMarkdown(
-      markdown,
-      {
-        direction: "pull",
-        path: "markdown-api",
-        filePath,
-        parentMode: this.config.notion.parentMode,
-      },
-      {
-        properties,
-        preserveMarkers: markers.length > 0 ? markers : undefined,
-        notionExportCompact: input.fetched.compact,
-        localContent: input.local?.content,
-        notionKeys,
-        remoteChildren: input.fetched.children,
-      },
-    );
+    const context: ConversionContext = {
+      direction: "pull",
+      path: "markdown-api",
+      filePath,
+      parentMode: this.config.notion.parentMode,
+    };
+    const metadata = {
+      properties,
+      preserveMarkers: markers.length > 0 ? markers : undefined,
+      notionExportCompact: input.fetched.compact,
+      localContent: input.local?.content,
+      notionKeys,
+      remoteChildren: input.fetched.children,
+    };
+    const content = this.pipeline.convertToMarkdown(markdown, context, metadata);
+    this.localForms.remember(pageId, content, context, metadata);
     return { content, properties };
   }
 
@@ -1123,6 +1127,7 @@ export class PagePuller {
                 found?.markdown ?? result.markdown,
                 pageId,
               ),
+              pageId,
             ),
             pageId,
           ),
@@ -1159,7 +1164,7 @@ export class PagePuller {
     this.detector.noteBodyChildren(pageId, fallback.markdown);
     return {
       content: await this.resolveBlockLinks(
-        this.resolveNotionIdWikilinks(fallback.content),
+        this.resolveNotionIdWikilinks(fallback.content, pageId),
         pageId,
       ),
       compact: isCompactExport(fallback.markdown),
@@ -1484,11 +1489,18 @@ export class PagePuller {
   // pull 시 url 기반 page mention 은 `[[notion:<id>]]` 로 1차 변환된다(notionEnhancedToObsidian).
   // 이를 state DB 역조회로 원래 `[[제목]]` 위키링크로 복원해 push↔pull 라운드트립을 수렴시킨다.
   // 볼트 밖/미추적 페이지면 `[[notion:<id>]]` 를 그대로 두어 정보 손실을 막는다.
-  private resolveNotionIdWikilinks(markdown: string): string {
+  private resolveNotionIdWikilinks(markdown: string, pageId: string): string {
     return resolveNotionIdWikilinks(
       markdown,
       (id) => this.stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null,
+      this.linkTextIn(pageId),
     ).markdown;
+  }
+
+  /** 이 페이지의 노트에 적을 링크 글자 — 새 페이지는 자리를 아직 몰라, 이름이 겹치는 노트로 가는 링크는 링크 패스에 미룬다. */
+  private linkTextIn(pageId: string): LinkTextOf {
+    const source = this.stateDb.getByNotionId(normalizeNotionId(pageId))?.obsidianPath ?? null;
+    return (path) => this.noteLinks.linkTo(path, source);
   }
 
   /**
@@ -1501,8 +1513,13 @@ export class PagePuller {
     const blockIds = notionBlockLinkIds(markdown, pathOf);
     if (blockIds.length === 0) return markdown;
     const anchors = await readBlockAnchors(this.notionClient, blockIds);
-    return resolveNotionBlockLinks(markdown, pathOf, (id) => anchors.get(id) ?? null, pageId)
-      .markdown;
+    return resolveNotionBlockLinks(
+      markdown,
+      pathOf,
+      (id) => anchors.get(id) ?? null,
+      pageId,
+      this.linkTextIn(pageId),
+    ).markdown;
   }
 
   private async ensureDbSchema(): Promise<void> {
