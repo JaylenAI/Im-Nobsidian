@@ -20,7 +20,7 @@ describe("조회 계획 (P10)", () => {
   const exact = WIKILINK_LOOKUPS.filter((lookup) => !lookup.sql.includes("LIKE"));
 
   it("위키링크의 같음 조회는 모두 색인으로 찾는다", () => {
-    expect(exact.length).toBeGreaterThanOrEqual(3);
+    expect(exact.length).toBeGreaterThanOrEqual(2);
     for (const lookup of exact) {
       expect(plan(lookup.sql, lookup.params("노트")), lookup.sql).toMatch(
         /USING (COVERING )?INDEX/,

@@ -5,11 +5,12 @@ vi.mock("sql.js", () => createSqlJsMock());
 
 vi.mock("@im-nobsidian/core", async () => {
   // 스키마 · 위키링크 조회는 core 의 것을 그대로 쓴다(파일 이름 조회는 sqljs-wikilink.test.ts — 진짜 sql.js) — 플러그인이 같은 목록을 도는지가 시험 대상이다
-  const { STATE_DB_MIGRATIONS, WIKILINK_LOOKUPS } =
+  const { STATE_DB_MIGRATIONS, NoteLinkIndex, WIKILINK_LOOKUPS } =
     await vi.importActual<typeof import("@im-nobsidian/core")>("@im-nobsidian/core");
   let counter = 0;
   return {
     STATE_DB_MIGRATIONS,
+    NoteLinkIndex,
     WIKILINK_LOOKUPS,
     generateId: () => `test-id-${++counter}`,
   };
