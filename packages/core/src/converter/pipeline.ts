@@ -56,7 +56,7 @@ export class ConversionPipeline {
           context,
         };
       } catch (error) {
-        getLogger().warn(`[${processor.name}] Pre-processor failed:`, error);
+        logFailure(processor.name, context, error);
       }
     }
 
@@ -89,10 +89,19 @@ export class ConversionPipeline {
           context,
         };
       } catch (error) {
-        getLogger().warn(`[${processor.name}] Post-processor failed:`, error);
+        logFailure(processor.name, context, error);
       }
     }
 
     return input.content;
   }
+}
+
+/**
+ * 처리기의 실패를 남긴다 — 어느 노트인지와 이유 한 줄만. YAML 오류는 노트의 글을 통째로 들고 있어 그대로 남기면 로그에
+ * 사용자의 글이 찍힌다.
+ */
+function logFailure(processor: string, context: ConversionContext, error: unknown): void {
+  const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
+  getLogger().warn(`[${processor}] 변환 실패(${context.filePath}): ${reason}`);
 }
