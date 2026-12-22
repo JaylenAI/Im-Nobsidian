@@ -402,14 +402,18 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
   );
   // DB 조회 — 휴지통이 아닌 행. 생성 요청이 적용됐는지 모를 때 행을 찾는 경로가 제목 조건을 쓴다.
   client.queryAllDatabasePages.mockImplementation(
-    async (databaseId: string, filter?: { title?: { equals?: string } }) =>
+    async (
+      databaseId: string,
+      filter?: { title?: { equals?: string }; last_edited_time?: { on_or_after?: string } },
+    ) =>
       [...pages.values()]
         .filter(
           (page) =>
             page.parentType === "database" &&
             page.parent === databaseId &&
             !page.archived &&
-            (filter?.title?.equals === undefined || page.title === filter.title.equals),
+            (filter?.title?.equals === undefined || page.title === filter.title.equals) &&
+            page.lastEdited >= (filter?.last_edited_time?.on_or_after ?? ""),
         )
         .map(view),
   );

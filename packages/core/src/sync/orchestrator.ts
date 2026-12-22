@@ -85,7 +85,9 @@ import { ConflictWorkflow } from "./conflict-workflow.js";
 import { PagePusher } from "./page-pusher.js";
 import { PagePuller } from "./page-puller.js";
 import type { PreserveMarker } from "../types/convert.js";
-import { NotionMetaStore, type MetaLayout } from "./notion-meta-store.js";
+import { ownFileName } from "./note-title.js";
+import { snapshotFrontmatter } from "../utils/frontmatter.js";
+import { NotionMetaStore, type MetaPlace } from "./notion-meta-store.js";
 import type { ChildTag } from "../converter/child-tags.js";
 import type { SyncRecord } from "../types/sync.js";
 import { freshPullForm } from "../converter/sent-form.js";
@@ -446,7 +448,7 @@ export class SyncOrchestrator {
       note: string;
       markers: PreserveMarker[];
       row: boolean;
-      layout?: MetaLayout;
+      place: MetaPlace;
     }> = [];
     for (const path of paths) {
       const record = this.stateDb.getByPath(path);
@@ -462,11 +464,12 @@ export class SyncOrchestrator {
       const beside =
         record.fileType === "file" &&
         (this.metaChildren.get(compactNotionId(record.notionPageId))?.length ?? 0) > 0;
+      const file = ownFileName(snapshotFrontmatter(record.baseSnapshot) ?? {}, path);
       notes.push({
         pageId: record.notionPageId,
         path,
         row: record.fileType === "db-row",
-        ...(beside ? { layout: "beside" as const } : {}),
+        place: { ...(beside ? { layout: "beside" as const } : {}), ...(file ? { file } : {}) },
         note: record.baseSnapshot.toString("utf-8"),
         markers: this.stateDb.getPreserveMarkers(path),
       });
@@ -1518,9 +1521,12 @@ export class SyncOrchestrator {
       };
     }
 
-    this.noteLinks.expectTitles(
-      workItems.flatMap((c) => (c.type === "created" && c.title !== undefined ? [c.title] : [])),
-    );
+    const comingNames: string[] = [];
+    for (const change of workItems) {
+      if (change.type !== "created" || change.title === undefined) continue;
+      comingNames.push(await this.puller.fileNameFor(change.pageId, change.title));
+    }
+    this.noteLinks.expectNames(comingNames);
     let pullTotal = workItems.length;
     let pullCompleted = 0;
     // 행은 DB 를 조회해야 몇 개인지 안다 — 받을 행 수만큼 전체를 늘려 페이지와 한 수 · 한 목록으로
@@ -1721,14 +1727,14 @@ export class SyncOrchestrator {
         );
         detected = [...detected, ...found];
         pullTotal += found.length;
-        await runPool(this.puller.orderCreates(found), handle, {
+        await runPool(await this.puller.orderCreates(found), handle, {
           concurrency: this.config.advanced.concurrency,
           signal: options?.signal,
         });
       }
     };
 
-    await runPool(this.puller.orderCreates(workItems), firstPass, {
+    await runPool(await this.puller.orderCreates(workItems), firstPass, {
       concurrency: this.config.advanced.concurrency,
       signal: options?.signal,
     });

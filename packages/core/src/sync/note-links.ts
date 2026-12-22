@@ -7,14 +7,13 @@ import {
   rankLinkTargets,
 } from "../utils/link-target.js";
 import { wikilinkTitleFromPath } from "../utils/wikilink-title.js";
-import { sanitizeFileName } from "../utils/sanitize.js";
 
 /**
  * 노트 링크를 Obsidian 이 여는 그 노트로 — push 는 링크를 페이지로, pull 은 페이지를 링크로(ADR-075).
  *
  * 상태 DB 는 Notion 에 있는 노트만 안다. 같은 이름의 노트가 이번 실행에서 생기면 링크의 대상이 달라지므로 올 노트를 함께
  * 본다 — 이번 push 가 만들 노트({@link expectNotes})가 링크의 대상이면 아직 없는 것으로 둔다(push 뒤 링크 패스가 다시
- * 보낸다). 이번 pull 이 받을 페이지와 이름이 겹치면({@link expectTitles}) 링크를 미뤄 둔다(pull 끝의 링크 패스가 푼다).
+ * 보낸다). 이번 pull 이 받을 페이지와 이름이 겹치면({@link expectNames}) 링크를 미뤄 둔다(pull 끝의 링크 패스가 푼다).
  *
  * @param folder 이 연결의 폴더(볼트 맨 위 기준) — 상태 DB 의 경로는 이 폴더 기준이고, 노트의 링크는 볼트 맨 위 기준이다.
  */
@@ -40,11 +39,11 @@ export class NoteLinks {
     }
   }
 
-  /** 이번 pull 이 새로 받을 페이지의 제목 — 링크 패스 전에 {@link settle}. */
-  expectTitles(titles: readonly string[]): void {
+  /** 이번 pull 이 새로 받을 노트의 파일 이름(확장자 없이) — 링크 패스 전에 {@link settle}. */
+  expectNames(names: readonly string[]): void {
     const seen = new Set<string>();
-    for (const title of titles) {
-      const key = linkNameKey(`${sanitizeFileName(title)}.md`);
+    for (const name of names) {
+      const key = linkNameKey(`${name}.md`);
       if (seen.has(key) || this.stateDb.notesNamed(key).length > 0) this.crowded.add(key);
       seen.add(key);
     }
