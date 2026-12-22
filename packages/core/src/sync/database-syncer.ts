@@ -33,6 +33,7 @@ import type { ImageHandler } from "./image-handler.js";
 import { resolvePullConflict, sameNoteContent } from "./conflict-detector.js";
 import { sameAsPendingLinks } from "../converter/notion-id-links.js";
 import type { PulledLinks } from "./pulled-links.js";
+import type { VaultTitles } from "./vault-titles.js";
 import type { PullOutcome } from "./pull-outcome.js";
 import { UpdateJournal } from "./update-journal.js";
 import {
@@ -283,6 +284,13 @@ export class DatabaseSyncer {
 
   usePulledLinks(links: PulledLinks): void {
     this.pulledLinks = links;
+  }
+
+  /** 상태 기록에 없는 행 노트를 제목으로 찾는 것 — 페이지와 같다. */
+  private vaultTitles: VaultTitles | undefined;
+
+  useVaultTitles(titles: VaultTitles): void {
+    this.vaultTitles = titles;
   }
 
   private get decorations(): PageDecorations {
@@ -761,7 +769,7 @@ export class DatabaseSyncer {
       );
       if (action === "skip") continue;
       if (!record) {
-        const name = await this.rowFileName(page);
+        const name = await this.rowFileName(page, dbConfig.localFolder);
         // 상태 기록에 없던 같은 자리의 행 노트 — 실제 pull 은 새로 받지 않고 다시 잇는다(P7).
         const untracked = await findUntrackedNote(
           this.stateDb,
@@ -1903,11 +1911,18 @@ export class DatabaseSyncer {
         : null);
   }
 
-  /** 새로 놓을 행의 파일 이름(확장자 없이) — 행을 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면 제목으로. */
-  private async rowFileName(page: PageObjectResponse): Promise<string> {
+  /**
+   * 새로 놓을 행의 파일 이름(확장자 없이) — 행을 올린 볼트가 제목과 다르게 지었으면 그 이름(ADR-078), 아니면
+   * 제목으로.
+   *
+   * @param folder DB 폴더 — 주면 이 제목을 적은 노트가 상태 기록 없이 있을 때 그 노트의 이름을 쓴다(다시 잇는다).
+   */
+  private async rowFileName(page: PageObjectResponse, folder?: string): Promise<string> {
+    const title = this.notionClient.extractTitle(page);
     return (
       (await this.metaStore?.placeOf(page.id))?.file ??
-      sanitizeFileName(this.notionClient.extractTitle(page))
+      (folder === undefined ? undefined : await this.vaultTitles?.fileNameFor(folder, title)) ??
+      sanitizeFileName(title)
     );
   }
 
@@ -2312,9 +2327,11 @@ export class DatabaseSyncer {
     dbConfig: DatabaseSyncConfig,
     seen: { folderFiles?: RowFolderFiles },
   ): Promise<PullOutcome> {
-    const safeName = await this.rowFileName(page);
-
     const existingRecord = this.stateDb.getByNotionId(page.id);
+    const safeName = await this.rowFileName(
+      page,
+      existingRecord ? undefined : dbConfig.localFolder,
+    );
     // F24: 동명 형제 DB 폴더 분리 후 레코드가 옛 공유 폴더를 가리키면(직속 아님) 현재
     // 폴더 기준으로 경로를 재산정해 재배치한다. 파일 이동은 overwrite 확정 후에만 —
     // local-first 스킵/충돌이면 원위치를 보존한다. 재산정은 resolveDbRowPath 를 그대로
@@ -2406,11 +2423,12 @@ export class DatabaseSyncer {
       else if (outcome) return outcome;
       else {
         // 자연 이름에 있던 다른 노트다 — 예전처럼 id 를 붙인 새 이름으로 받는다.
+        const ownName = await this.rowFileName(page);
         filePath = resolveDbRowPath(
           dbConfig.localFolder,
-          safeName,
+          ownName,
           page.id,
-          await this.rowPathOwners(dbConfig.localFolder, safeName, page.id),
+          await this.rowPathOwners(dbConfig.localFolder, ownName, page.id),
         );
         rendered = await this.renderRow(page, filePath, { localPath: filePath });
         seen.folderFiles = rendered.folderFiles;

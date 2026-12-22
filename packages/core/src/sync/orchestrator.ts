@@ -88,6 +88,7 @@ import type { PreserveMarker } from "../types/convert.js";
 import { ownFileName } from "./note-title.js";
 import { snapshotFrontmatter } from "../utils/frontmatter.js";
 import { PulledLinks } from "./pulled-links.js";
+import { VaultTitles } from "./vault-titles.js";
 import { NotionMetaStore, type MetaPlace } from "./notion-meta-store.js";
 import type { ChildTag } from "../converter/child-tags.js";
 import type { SyncRecord } from "../types/sync.js";
@@ -194,6 +195,7 @@ export class SyncOrchestrator {
 
   /** 노트 링크가 가리키는 페이지 — push · pull · 링크 패스가 함께 쓴다. */
   private readonly noteLinks: NoteLinks;
+  private readonly vaultTitles: VaultTitles;
   /** 링크 패스 뒤에 되살릴 원본 표기 — 받은 노트의 것. */
   private readonly localForms: LocalForms;
 
@@ -381,6 +383,8 @@ export class SyncOrchestrator {
     this.databaseSyncer.useLocalForms(this.localForms);
     const pulledLinks = new PulledLinks(stateDb, notionClient, noteLinks);
     this.databaseSyncer.usePulledLinks(pulledLinks);
+    this.vaultTitles = new VaultTitles(stateDb, vaultFs);
+    this.databaseSyncer.useVaultTitles(this.vaultTitles);
     this.puller = new PagePuller(
       config,
       stateDb,
@@ -398,6 +402,7 @@ export class SyncOrchestrator {
       this.fileHandler,
       pulledLinks,
       this.localForms,
+      this.vaultTitles,
       this.metaStore,
     );
     this.pullPlanner = new PullPlanner(
@@ -641,6 +646,7 @@ export class SyncOrchestrator {
           this.config,
           this.stateDb,
           this.notionClient,
+          this.vaultFs,
           scoped.filter((c) => c.type === "created").map((c) => c.path),
         );
     const filtered = scoped.filter((c) => !unverified.has(c.path));
@@ -1529,6 +1535,8 @@ export class SyncOrchestrator {
       if (change.type !== "created" || change.title === undefined) continue;
       comingNames.push(await this.puller.fileNameFor(change.pageId, change.title));
     }
+    // 다시 이을 노트는 제목이 아니라 제 파일 이름으로 온다 — 어느 것인지는 자리를 정할 때 안다.
+    if (comingNames.length > 0) comingNames.push(...(await this.vaultTitles.fileNames()));
     this.noteLinks.expectNames(comingNames);
     let pullTotal = workItems.length;
     let pullCompleted = 0;

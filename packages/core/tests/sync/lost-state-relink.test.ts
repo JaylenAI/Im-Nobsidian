@@ -334,6 +334,87 @@ describe("상태 DB 를 잃은 볼트 다시 잇기", () => {
     expect(livePages()).toEqual(pages);
   });
 
+  describe("파일 이름과 다른 제목(`title`)의 노트", () => {
+    const NOTES = {
+      "plan.md": "---\ntitle: 올해 계획\n---\n계획 [[memo]]\n",
+      "area/area.md": "---\ntitle: 영역 이야기\n---\n폴더 노트\n",
+      "area/memo.md": "---\ntitle: 짧은 메모\n---\n메모\n",
+      "Tasks/t1.md": "---\ntitle: 첫 할 일\n---\n행 본문 [[plan]]\n",
+    };
+
+    /** 메타 DB 없이 올렸다 — 파일 이름은 Notion 에 없다(0.24 까지 올린 노트). */
+    async function titledThenLost(): Promise<Map<string, unknown>> {
+      const first = open({ metaStore: false });
+      for (const [path, content] of Object.entries(NOTES)) vault.write(path, content);
+      expect(await first.orchestrator.push()).toMatchObject({ failed: [] });
+      at("10:00:30");
+      await first.orchestrator.pull();
+      first.db.close();
+      at("10:05:00");
+      return new Map(vault.files);
+    }
+
+    it("push 는 올리지 않고 알린다 — 제목으로 같은 페이지를 찾는다", async () => {
+      await titledThenLost();
+      const pages = livePages();
+      const { orchestrator } = open({ metaStore: false });
+
+      const error = await orchestrator.push().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(UnlinkedVaultError);
+      expect((error as UnlinkedVaultError).clashes).toEqual([
+        "Tasks/t1.md",
+        "area/area.md",
+        "area/memo.md",
+        "plan.md",
+      ]);
+      expect(livePages()).toEqual(pages);
+    });
+
+    it("pull 은 제 파일과 다시 잇는다 — 제목의 이름으로 한 벌을 더 만들지 않는다", async () => {
+      const before = await titledThenLost();
+      const pages = livePages();
+      const { orchestrator } = open({ metaStore: false });
+
+      const planned = await orchestrator.pull({ dryRun: true });
+      expect(planned.created).toBe(0);
+      const pulled = await orchestrator.pull();
+      expect(pulled).toMatchObject({ created: 0, updated: 0, conflicts: [], failed: [] });
+      expect([...(pulled.relinkedPaths ?? [])].sort()).toEqual(Object.keys(NOTES).sort());
+      expect([...vault.files.keys()].sort()).toEqual([...before.keys()].sort());
+      for (const path of Object.keys(NOTES))
+        expect(vault.files.get(path)).toEqual(before.get(path));
+
+      const pushed = await orchestrator.push();
+      expect(pushed.created + pushed.updated).toBe(0);
+      expect(livePages()).toEqual(pages);
+    });
+
+    it("제목이 같고 글이 다른 노트는 충돌로 남긴다 — 이은 볼트에서는 제목의 이름으로 따로 받는다", async () => {
+      await titledThenLost();
+      vault.write("plan.md", "---\ntitle: 올해 계획\n---\n다른 글\n");
+      const { orchestrator } = open({ metaStore: false });
+      const pulled = await orchestrator.pull();
+      expect(pulled.conflicts.map((c) => c.localChange.path)).toEqual(["plan.md"]);
+
+      notion.add("root-page-id", "새 이야기", "Notion 글");
+      vault.write("story.md", "---\ntitle: 새 이야기\n---\n볼트 글\n");
+      at("10:10:00");
+      expect(await orchestrator.pull()).toMatchObject({ created: 1, failed: [] });
+      expect(vault.read("새 이야기.md")).toContain("Notion 글");
+      expect(vault.read("story.md")).toContain("볼트 글");
+    });
+
+    it("같은 제목의 노트가 한 폴더에 둘이면 잇지 않는다 — 어느 것인지 모른다", async () => {
+      notion.add("root-page-id", "겹친 제목", "Notion 글");
+      vault.write("a.md", "---\ntitle: 겹친 제목\n---\n하나\n");
+      vault.write("b.md", "---\ntitle: 겹친 제목\n---\n둘\n");
+      const { orchestrator } = open({ metaStore: false });
+      expect(await orchestrator.pull()).toMatchObject({ created: 1, conflicts: [] });
+      expect(vault.read("a.md")).toContain("하나");
+      expect(vault.read("b.md")).toContain("둘");
+    });
+  });
+
   it("처음 올리는 볼트는 Notion 에 다른 이름만 있으면 그대로 올린다", async () => {
     notion.add("root-page-id", "원래 있던 페이지", "본문");
     notion.add(ROW_DB_ID, "원래 행", "행", {});
