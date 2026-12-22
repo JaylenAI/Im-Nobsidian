@@ -26,7 +26,8 @@ const TARGET_ID_NOHYPH = TARGET_ID.replace(/-/g, "");
 /** 볼트에 실재하는 노트만 해소하는 리졸버 — 실제 push 의 해소/미해소 분기를 재현한다. */
 const VAULT: Record<string, string> = { "T2-target": "__e2e_probe__/T2-target.md" };
 function resolver(text: string): WikilinkEntry | null {
-  return VAULT[text] ? { notionPageId: TARGET_ID, title: text } : null;
+  const obsidianPath = VAULT[text];
+  return obsidianPath ? { obsidianPath, notionPageId: TARGET_ID, title: text, aliases: [] } : null;
 }
 
 const plain = createDefaultPipeline();
