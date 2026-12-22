@@ -87,6 +87,7 @@ import { PagePuller } from "./page-puller.js";
 import type { PreserveMarker } from "../types/convert.js";
 import { ownFileName } from "./note-title.js";
 import { snapshotFrontmatter } from "../utils/frontmatter.js";
+import { PulledLinks } from "./pulled-links.js";
 import { NotionMetaStore, type MetaPlace } from "./notion-meta-store.js";
 import type { ChildTag } from "../converter/child-tags.js";
 import type { SyncRecord } from "../types/sync.js";
@@ -378,6 +379,8 @@ export class SyncOrchestrator {
     this.databaseSyncer.useMetaStore(this.metaStore);
     this.localForms = new LocalForms(pipeline);
     this.databaseSyncer.useLocalForms(this.localForms);
+    const pulledLinks = new PulledLinks(stateDb, notionClient, noteLinks);
+    this.databaseSyncer.usePulledLinks(pulledLinks);
     this.puller = new PagePuller(
       config,
       stateDb,
@@ -393,7 +396,7 @@ export class SyncOrchestrator {
       this.detector,
       this.discovery,
       this.fileHandler,
-      noteLinks,
+      pulledLinks,
       this.localForms,
       this.metaStore,
     );

@@ -17,14 +17,7 @@ import {
   type ChildTag,
 } from "../converter/child-tags.js";
 import { notionBodyToObsidian, pageBlocksToObsidian } from "./page-body.js";
-import {
-  notionBlockLinkIds,
-  resolveNotionBlockLinks,
-  resolveNotionIdWikilinks,
-  type LinkTextOf,
-  sameAsPendingLinks,
-} from "../converter/notion-id-links.js";
-import { readBlockAnchors } from "./block-anchors.js";
+import { sameAsPendingLinks } from "../converter/notion-id-links.js";
 import type { ConversionPipeline } from "../converter/pipeline.js";
 import { isCompactExport } from "../converter/post-processors/block-spacer.js";
 import type { NotionClient } from "../notion/client.js";
@@ -68,7 +61,7 @@ import { remoteBodyFingerprint } from "./remote-observation.js";
 import { formSourceOf, type NotionMetaStore } from "./notion-meta-store.js";
 import type { RunObservation } from "./run-observation.js";
 import type { LocalForms } from "./local-forms.js";
-import type { NoteLinks } from "./note-links.js";
+import type { PulledLinks } from "./pulled-links.js";
 import { readLocalNote, type VaultFS } from "./vault-fs.js";
 import {
   findUntrackedNote,
@@ -167,7 +160,7 @@ export class PagePuller {
     private readonly detector: RemoteDetector,
     private readonly discovery: DatabaseDiscovery,
     private readonly fileHandler: FileHandler,
-    private readonly noteLinks: NoteLinks,
+    private readonly pulledLinks: PulledLinks,
     private readonly localForms: LocalForms,
     /** 메타 DB(ADR-061) — 없으면 받기 직전의 로컬 노트로만 로컬 표기를 되살린다. */
     private readonly metaStore?: NotionMetaStore,
@@ -1129,13 +1122,10 @@ export class PagePuller {
         this.detector.noteBodyChildren(pageId, result.markdown);
         const { found, holdsAll } = noteFilesOf(result.markdown);
         return {
-          content: await this.resolveBlockLinks(
-            this.resolveNotionIdWikilinks(
-              await notionBodyToObsidian(
-                this.notionClient,
-                found?.markdown ?? result.markdown,
-                pageId,
-              ),
+          content: await this.pulledLinks.resolve(
+            await notionBodyToObsidian(
+              this.notionClient,
+              found?.markdown ?? result.markdown,
               pageId,
             ),
             pageId,
@@ -1172,10 +1162,7 @@ export class PagePuller {
     this.discovery.collectInlineDbRefs(pageId, fallback.markdown);
     this.detector.noteBodyChildren(pageId, fallback.markdown);
     return {
-      content: await this.resolveBlockLinks(
-        this.resolveNotionIdWikilinks(fallback.content, pageId),
-        pageId,
-      ),
+      content: await this.pulledLinks.resolve(fallback.content, pageId),
       compact: isCompactExport(fallback.markdown),
       children: extractChildTags(fallback.markdown),
       fingerprint: null,
@@ -1493,42 +1480,6 @@ export class PagePuller {
    */
   private foldedOwner(candidate: string, pageId: string): boolean {
     return foldedOwnerOf(this.stateDb, candidate, pageId);
-  }
-
-  // pull 시 url 기반 page mention 은 `[[notion:<id>]]` 로 1차 변환된다(notionEnhancedToObsidian).
-  // 이를 state DB 역조회로 원래 `[[제목]]` 위키링크로 복원해 push↔pull 라운드트립을 수렴시킨다.
-  // 볼트 밖/미추적 페이지면 `[[notion:<id>]]` 를 그대로 두어 정보 손실을 막는다.
-  private resolveNotionIdWikilinks(markdown: string, pageId: string): string {
-    return resolveNotionIdWikilinks(
-      markdown,
-      (id) => this.stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null,
-      this.linkTextIn(pageId),
-    ).markdown;
-  }
-
-  /** 이 페이지의 노트에 적을 링크 글자 — 새 페이지는 자리를 아직 몰라, 이름이 겹치는 노트로 가는 링크는 링크 패스에 미룬다. */
-  private linkTextIn(pageId: string): LinkTextOf {
-    const source = this.stateDb.getByNotionId(normalizeNotionId(pageId))?.obsidianPath ?? null;
-    return (path) => this.noteLinks.linkTo(path, source);
-  }
-
-  /**
-   * 볼트에 있는 페이지로 가는 블록 링크를 `[[노트#제목]]` 으로 — 그 블록을 읽어 앵커를 안다(anchor-links). 아직 받지
-   * 않은 페이지로 가는 것은 pull 끝의 링크 패스가 푼다.
-   */
-  private async resolveBlockLinks(markdown: string, pageId: string): Promise<string> {
-    const pathOf = (id: string): string | null =>
-      this.stateDb.getByNotionId(normalizeNotionId(id))?.obsidianPath ?? null;
-    const blockIds = notionBlockLinkIds(markdown, pathOf);
-    if (blockIds.length === 0) return markdown;
-    const anchors = await readBlockAnchors(this.notionClient, blockIds);
-    return resolveNotionBlockLinks(
-      markdown,
-      pathOf,
-      (id) => anchors.get(id) ?? null,
-      pageId,
-      this.linkTextIn(pageId),
-    ).markdown;
   }
 
   private async ensureDbSchema(): Promise<void> {
