@@ -10,6 +10,19 @@ const word = fc.constantFrom(...WORDS);
 
 const plainText = fc.array(word, { minLength: 1, maxLength: 5 }).map((w) => w.join(" "));
 
+/** 코드에 흔한 기호 — 변환기가 아는 태그 · 마커 · escape 와 겹친다. */
+const symbols = fc.constantFrom(
+  "a\\|b",
+  "<br>",
+  "[[가나]]",
+  '{color="red"}',
+  "==다라==",
+  "%%마바%%",
+  "\\[x\\]",
+  "![a](b.png)",
+  "<details>",
+);
+
 /** 인라인 — 글 · 굵게 · 기울임(두 표기) · 취소선 · 코드 · 수식 · 링크 · 위키링크 · 주석. */
 const inline = fc
   .array(
@@ -22,6 +35,9 @@ const inline = fc
       { weight: 1, arbitrary: fc.tuple(word, word).map(([a, b]) => `**${a} _${b}_**`) },
       { weight: 1, arbitrary: plainText.map((t) => `~~${t}~~`) },
       { weight: 1, arbitrary: word.map((t) => `\`${t}\``) },
+      { weight: 1, arbitrary: symbols.map((t) => `\`${t}\``) },
+      // 글자인 기호 — escape 가 풀리면 서식이 된다.
+      { weight: 1, arbitrary: word.map((t) => `\\_${t}\\_`) },
       { weight: 1, arbitrary: fc.constantFrom("$x_1 + y_2$", "a_b_c", "C:\\Users") },
       { weight: 1, arbitrary: word.map((t) => `[${t}](https://example.com/a_b_)`) },
       { weight: 1, arbitrary: word.map((t) => `[🔊 ${t}](https://example.com/a.mp3)`) },
@@ -44,6 +60,14 @@ const bullets = fc
   .map((items) =>
     items.map(([nested, text], i) => `${nested && i > 0 ? "\t" : ""}- ${text}`).join("\n"),
   );
+/** 항목 바로 밑의 자식 문단 — 목록 자식은 그 뒤에 온다. */
+const childParagraph = fc
+  .tuple(plainText, plainText, fc.option(plainText))
+  .map(([a, b, c]) => `- ${a}\n    ${b}${c === null ? "" : `\n    - ${c}`}`);
+/** 글자인 블록 표지. */
+const literalMarker = fc
+  .tuple(fc.constantFrom("\\#", "\\-", "1\\."), plainText)
+  .map(([marker, text]) => `${marker} ${text}`);
 const numbered = fc
   .array(inline, { minLength: 1, maxLength: 3 })
   .map((items) => items.map((text, i) => `${i + 1}. ${text}`).join("\n"));
@@ -51,10 +75,15 @@ const tasks = fc
   .array(fc.tuple(fc.boolean(), plainText), { minLength: 1, maxLength: 3 })
   .map((items) => items.map(([done, text]) => `- [${done ? "x" : " "}] ${text}`).join("\n"));
 const quote = inline.map((text) => `> ${text}`);
+/** 코드로 적은 콜아웃 예제. */
+const calloutLine = fc.constant("> [!note] 제목");
 const code = fc
   .tuple(
     fc.constantFrom("", "python", "typescript", "bash"),
-    fc.array(plainText, { minLength: 1, maxLength: 3 }),
+    fc.array(fc.oneof({ weight: 3, arbitrary: plainText }, symbols, calloutLine), {
+      minLength: 1,
+      maxLength: 3,
+    }),
   )
   .map(([lang, lines]) => `\`\`\`${lang}\n${lines.join("\n")}\n\`\`\``);
 /** 목록 표시와 같은 줄에서 시작하는 코드. */
@@ -80,6 +109,8 @@ const block = fc.oneof(
   { weight: 1, arbitrary: hardBreak },
   { weight: 1, arbitrary: media },
   { weight: 1, arbitrary: listedCode },
+  { weight: 1, arbitrary: childParagraph },
+  { weight: 1, arbitrary: literalMarker },
   { weight: 2, arbitrary: heading },
   { weight: 2, arbitrary: bullets },
   { weight: 1, arbitrary: numbered },
