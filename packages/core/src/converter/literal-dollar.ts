@@ -1,4 +1,4 @@
-import { mapOutsideCodeFences } from "../utils/md-regions.js";
+import { mapOutsideCodeFences, nextCodeSpan } from "../utils/md-regions.js";
 
 /**
  * 인라인 `$` 수식을 Notion 처럼 가른다 — 블록 방식 push 의 NFM 글 변환(`nfm-inline`)과 pull 이 같은 규칙을 쓴다.
@@ -77,11 +77,10 @@ function unescapeLineIfSafe(line: string): string {
       i += 2;
     } else if (ch === "`") {
       // 인라인 코드 — 같은 길이의 백틱 줄로 닫힌다. 닫히지 않으면 백틱은 글자다.
-      let run = i;
-      while (line[run] === "`") run += 1;
-      const fence = line.slice(i, run);
-      const close = line.indexOf(fence, run);
-      const end = close === -1 ? run : close + fence.length;
+      const span = nextCodeSpan(line, i);
+      let end = i;
+      if (span?.[0] === i) end = span[1];
+      else while (line[end] === "`") end += 1;
       bare += line.slice(i, end);
       i = end;
     } else {

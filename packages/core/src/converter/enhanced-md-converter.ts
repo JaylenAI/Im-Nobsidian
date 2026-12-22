@@ -60,8 +60,16 @@ import { sanitizeFileName } from "../utils/sanitize.js";
 import { formatWikilink } from "../utils/wikilink-title.js";
 import { markersToMentions, mentionsToMarkers } from "./mention.js";
 import { nfmTablesToPipeTables, pipeTablesToNfmTables } from "./table.js";
+import {
+  escapeWikilinksBeforeParen,
+  joinCodeSpanLines,
+  labelEmptyLinks,
+  linkedCaptionsToImages,
+  linkedImagesToCaptions,
+} from "./inline-forms.js";
 import { receiveLiteralMarks } from "./literal-marks.js";
-import { maskCode, unmaskCode } from "./code-mask.js";
+import { normalizeEscapes } from "./post-processors/escape-normalizer.js";
+import { maskCode, maskText, unmaskCode } from "./code-mask.js";
 import { breaksToEmptyBlocks, emptyBlocksToBreaks } from "./empty-block.js";
 import { separateLazyContinuations } from "./lazy-continuation.js";
 import {
@@ -168,6 +176,7 @@ export function notionEnhancedToObsidian(
   result = unescapeNotionChars(result);
   result = unescapeAngleBrackets(result);
   result = unescapeBrackets(result);
+  result = linkedCaptionsToImages(result);
   result = receiveWikilinkText(result);
   result = receiveLiteralBackslashes(result);
   result = receiveLoneBackticks(result);
@@ -184,7 +193,7 @@ export function notionEnhancedToObsidian(
   // 경계를 판정한다. 먼저 누르면 그 판정이 어긋난다(callout-indent 주석 참조).
   result = clampCalloutIndent(result);
 
-  return unmaskCode(result);
+  return unmaskCode(normalizeEscapes(result));
 }
 
 /**
@@ -217,7 +226,7 @@ function unescapeBrackets(content: string): string {
 
 export function obsidianToNotionEnhanced(obsidian: string): string {
   // 제목 아래로 내린 마커를 맨 먼저 제목 줄로 — 아래 변환은 제목 줄 끝의 마커만 안다.
-  let result = liftHeadingMarkers(stripLargeFileLinks(maskCode(obsidian)));
+  let result = liftHeadingMarkers(stripLargeFileLinks(maskCode(joinCodeSpanLines(obsidian))));
   // 회의록 콜아웃은 여는 태그로 — 안의 글은 API 로 쓸 수 없어 보내지 않는다(P29).
   result = calloutsToMeetingNotes(result);
 
@@ -255,7 +264,9 @@ export function obsidianToNotionEnhanced(obsidian: string): string {
   // 자리표시자 들여쓰기는 그 뒤 — 모든 변환이 줄의 깊이를 정한 다음에 뒷줄과 견준다.
   result = indentPlaceholdersToNextLine(result);
   result = underscoreItalicsWithStar(result);
+  result = escapeWikilinksBeforeParen(result);
   result = escapeLinkTextBrackets(result);
+  result = linkedImagesToCaptions(labelEmptyLinks(result));
   // 글 `\` 는 맨 끝 — 위 변환이 만든 escape 쌍을 escape 로 알아보게.
   result = sendLiteralBackslashes(result);
 
@@ -1124,6 +1135,9 @@ function separateAdjacentCallouts(content: string): string {
 }
 
 const NOTION_INLINE_MATH_RE = /\$`([^`]+)`\$/g;
+/** 블록 수식의 `$$` 줄 — 그룹 1 = 인용 · 들여쓰기 접두. */
+const MATH_FENCE_LINE_RE = /^((?:[\t ]*>)*[\t ]*)\$\$[\t ]*$/;
+const NFM_CELL_LINE_RE = /^[\t ]*<td[\s>]/;
 const NOTION_BLOCK_MATH_RE = /\$\$\n```\n([\s\S]*?)\n```\n\$\$/g;
 /** 빈 인라인 수식 — Notion 이 글의 `$$` 를 이렇게 읽었다(옛 push · Notion 에서 친 `$$`). */
 const NOTION_EMPTY_MATH_RE = /\$``\$/g;
@@ -1145,8 +1159,37 @@ function convertNotionMath(content: string): string {
     return `$$\n${eq.trim()}\n$$`;
   });
   return unescapeSafeLiteralDollars(
-    result.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${eq}$`),
+    maskBlockMath(result.split("\n")).map(inlineMathToObsidian).join("\n"),
   );
+}
+
+/** `$$` 줄 사이의 식 — 인용 · 들여쓰기 접두는 그대로 둔다. 닫는 줄이 없으면 수식이 아니다. */
+function maskBlockMath(lines: readonly string[]): string[] {
+  const out = [...lines];
+  let open: { at: number; prefix: string } | null = null;
+  for (const [i, line] of lines.entries()) {
+    const fence = MATH_FENCE_LINE_RE.exec(line);
+    if (!fence) continue;
+    if (open === null) {
+      open = { at: i, prefix: fence[1]! };
+      continue;
+    }
+    for (let k = open.at + 1; k < i; k++) {
+      // 인용 속 빈 줄은 `>` 뒤의 공백이 없다.
+      const prefix = [open.prefix, open.prefix.trimEnd()].find((p) => lines[k]!.startsWith(p));
+      if (prefix === undefined) continue;
+      out[k] = prefix + maskText(lines[k]!.slice(prefix.length), "|");
+    }
+    open = null;
+  }
+  return out;
+}
+
+/** 식의 기호는 코드처럼 끝까지 가린다 — 가리지 않으면 `\|`(노름)이 `|` 로, `\:`(간격)이 `:` 로 풀린다. */
+function inlineMathToObsidian(line: string): string {
+  // 표 칸의 `|` 는 표 변환이 escape 해야 한다.
+  const mask = NFM_CELL_LINE_RE.test(line) ? maskText : (eq: string) => maskText(eq, "|");
+  return line.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${mask(eq)}$`);
 }
 
 function emptyMathToText(content: string): string {
@@ -1510,7 +1553,7 @@ function ensureCalloutContinuity(content: string): string {
       const prev = result[result.length - 1] ?? "";
       const next = lines[i + 1] ?? "";
       const joinable = (s: string): boolean => /^>/.test(s) && !MEDIA_PLACEHOLDER_LINE_RE.test(s);
-      if (joinable(prev) && joinable(next) && !/^> \[!/.test(next)) {
+      if (joinable(prev) && joinable(next) && !/^> \[!(?!\[)/.test(next)) {
         result.push(">");
         continue;
       }

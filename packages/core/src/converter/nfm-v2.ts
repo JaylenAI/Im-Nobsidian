@@ -16,7 +16,7 @@
  * 보내기(v1 → v2)는 우리 변환기가 만든 v1 글만 받는다(Notion export 모양과 같은 부분집합). v2 는 v1 의 `{color=…}`
  * 를 글자로 저장하고 문장 안 그림을 400 으로 거절하므로, 색은 태그로 · 문장 안 그림은 다음 블록으로 옮긴다.
  */
-import { maskCode, unmaskCode } from "./code-mask.js";
+import { codeLineSpan, hoistInlineImages, IMAGE_ALT_SOURCE } from "./inline-forms.js";
 import { createHash } from "node:crypto";
 import { compactNotionId } from "../utils/id.js";
 import { NOTION_PAGE_URL_PREFIX } from "./blocks-to-nfm.js";
@@ -355,7 +355,8 @@ function v1FromV2Text(text: string): string {
     const c = text[i]!;
     if (c === "\\" && i + 1 < text.length && ASCII_PUNCT.test(text[i + 1]!)) {
       const next = text[++i]!;
-      out += V1_ESCAPED.has(next) || emphasis.has(i) ? `\\${next}` : next;
+      // `\\!` 는 링크 앞의 느낌표다 — 떼면 링크가 그림이 된다.
+      out += V1_ESCAPED.has(next) || next === "!" || emphasis.has(i) ? `\\${next}` : next;
     } else if (c === ">") out += "\\>";
     else if (c === "\n") out += "<br>";
     else out += c;
@@ -387,14 +388,6 @@ const V1_ESCAPED = new Set("\\*~`$[]<>{}|^:");
 /** 인라인 코드 — 줄이 나뉜 코드는 줄마다 코드로 두고, 백틱이 든 코드는 더 긴 백틱으로 감싼다(CommonMark). */
 function codeSpan(text: string): string {
   return text.split("\n").map(codeLineSpan).join("<br>");
-}
-
-function codeLineSpan(text: string): string {
-  if (text === "") return "";
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  if (longest === 0) return `\`${text}\``;
-  const bar = "`".repeat(longest + 1);
-  return `${bar} ${text} ${bar}`;
 }
 
 const EMPHASIS = [
@@ -478,6 +471,9 @@ function inlineV1(v2: string): string {
 }
 
 // ─── v2 블록 ───
+
+/** 그림뿐인 줄 — v1 · v2 가 같다. */
+const IMAGE_LINE_RE = new RegExp(String.raw`^!\[${IMAGE_ALT_SOURCE}\]\([^\s)]+\)[ \t]*$`);
 
 type V2Block =
   | {
@@ -616,7 +612,7 @@ function parseV2Blocks(lines: readonly string[]): V2Block[] {
       continue;
     }
     // 그림 한 줄 — 글 블록이 아니다(캡션은 v1 도 같은 모양).
-    if (/^!\[(?:\\.|[^\\\]])*\]\([^\s)]+\)$/.test(line.trim())) {
+    if (IMAGE_LINE_RE.test(line.trim())) {
       blocks.push({ k: "line", v1: line.trim() });
       i++;
       continue;
@@ -1149,7 +1145,6 @@ const V1_DIVIDER_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const V1_PIPE_DELIMITER_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?$/;
 const V1_MEDIA_RE = /^<(video|audio|pdf|file|embed)\s+src="([^"]*)"[^>]*>(.*)<\/\1>[ \t]*$/;
 /** 줄 안의 그림 — v2 는 문단 · 목록 항목 안의 그림을 거절한다(400, 실측). */
-const V1_INLINE_IMAGE_RE = /!\[((?:\\.|[^\\\]])*)\]\(([^\s)]+)\)/g;
 
 type V1Node =
   | {
@@ -1334,7 +1329,7 @@ function v1Single(line: string): V1Node {
   ) {
     return { t: "line", text: line.trimEnd() };
   }
-  if (V1_MEDIA_RE.test(line) || /^!\[(?:\\.|[^\\\]])*\]\([^\s)]+\)[ \t]*$/.test(line)) {
+  if (V1_MEDIA_RE.test(line) || IMAGE_LINE_RE.test(line)) {
     return { t: "line", text: line.trimEnd() };
   }
   return text("para", "", line);
@@ -1682,27 +1677,9 @@ function containerV2(node: Extract<V1Node, { t: "container" }>, ctx: WriteContex
   }
 }
 
-/** 글 블록. 문단 · 목록 안의 그림은 그 뒤 블록으로 뺀다. */
+/** 글 블록 — 글에 섞인 그림은 이미 따로 된 줄이다(`hoistInlineImages`). */
 function textV2(node: Extract<V1Node, { t: "text" }>, ctx: WriteContext): string[][] {
-  const images: string[] = [];
-  // 코드 속 `![…](…)` 은 그림이 아니다.
-  let text = maskCode(node.text);
-  if (
-    node.kind !== "heading" &&
-    text.replace(V1_INLINE_IMAGE_RE, "").trim() !== "" &&
-    V1_INLINE_IMAGE_RE.test(text)
-  ) {
-    text = text
-      .replace(V1_INLINE_IMAGE_RE, (m) => {
-        images.push(m);
-        return "";
-      })
-      .replace(/[ \t]{2,}/g, " ")
-      .trim();
-  }
-  V1_INLINE_IMAGE_RE.lastIndex = 0;
-  const own = textBlockV2(node, inlineV2(unmaskCode(text)), nodesToV2(node.children, ctx));
-  return [own, ...images.map((img) => [img])];
+  return [textBlockV2(node, inlineV2(node.text), nodesToV2(node.children, ctx))];
 }
 
 /**
@@ -1779,6 +1756,6 @@ function textBlockV2(
 
 /** v1 → v2. 우리 변환기가 만든 v1(Notion 의 v1 과 같은 모양)을 받는다. */
 export function nfmV1ToV2(v1: string, ctx: WriteContext = {}): string {
-  const lines = v1.replace(/\r\n/g, "\n").split("\n");
+  const lines = hoistInlineImages(v1.replace(/\r\n/g, "\n")).split("\n");
   return joinChunks(nodesToV2(parseV1(lines), ctx)).join("\n");
 }

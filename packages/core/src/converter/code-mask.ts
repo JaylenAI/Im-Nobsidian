@@ -15,11 +15,14 @@ import { mapOutsideCodeFences, nextCodeSpan, scanCodeFences } from "../utils/md-
 /** 자리표 글자의 시작 — 사용자 영역 16면. 아이콘 글꼴은 기본 다국어면 · 15면을 쓴다. */
 const MASK_BASE = 0x10e000;
 const PUNCT_RE = /\\(?!\\*\|)|[!-/:-@[\]^_`{}~]/g;
+const PUNCT_AND_PIPE_RE = /[!-/:-@[-`{-~]/g;
 const MASKED_RE = /[\u{10e021}-\u{10e07e}]/gu;
 
-/** 코드 글 하나의 문장부호를 자리표로 — {@link unmaskCode} 가 되돌린다. */
-export const maskText = (code: string): string =>
-  code.replace(PUNCT_RE, (ch) => String.fromCodePoint(MASK_BASE + ch.charCodeAt(0)));
+/** 코드 글 하나의 문장부호를 자리표로 — {@link unmaskCode} 가 되돌린다. 표 밖의 글이면 `|` 도 가린다. */
+export const maskText = (code: string, also?: "|"): string =>
+  code.replace(also === undefined ? PUNCT_RE : PUNCT_AND_PIPE_RE, (ch) =>
+    String.fromCodePoint(MASK_BASE + ch.charCodeAt(0)),
+  );
 
 /** 코드 펜스 안 · 인라인 코드의 문장부호를 자리표로. */
 export function maskCode(content: string): string {

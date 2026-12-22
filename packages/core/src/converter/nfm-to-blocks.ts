@@ -32,6 +32,7 @@ import type { BlockRequest } from "../notion/block-tree.js";
 import { richTextChunks } from "../notion/rich-text.js";
 import type { BookmarkTarget } from "../types/convert.js";
 import { normalizeNotionId } from "../utils/id.js";
+import { hoistInlineImages, IMAGE_ALT_SOURCE } from "./inline-forms.js";
 import { notionCodeLanguage } from "./code-language.js";
 import { apiColor, nfmInlineToRichText, type NfmRichText } from "./nfm-inline.js";
 import { nfmAttrValue, parseNfmAttrs, type NfmAttrs } from "./nfm-attrs.js";
@@ -53,7 +54,7 @@ export interface NfmToBlocksOptions {
 
 /** NFM 을 블록으로. 블록 API 의 깊이 · 개수 한도는 보내는 쪽이 나눈다(`NotionClient.appendBlockTree`). */
 export function nfmToBlocks(nfm: string, options: NfmToBlocksOptions = {}): NfmBlock[] {
-  const lines = nfm.split("\n");
+  const lines = hoistInlineImages(nfm).split("\n");
   return prune(new NfmBlockParser(lines, options).parse(0, lines.length).map((p) => p.block));
 }
 
@@ -81,7 +82,7 @@ const TOC_RE = /^<table_of_contents((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>[ \t]*$
 const UNKNOWN_RE = /^<unknown((?:\s+[A-Za-z][\w-]*="[^"]*")*)\s*\/>[ \t]*$/;
 const CHILD_TAG_RE = /^<(page|database)\s[^>]*>.*<\/\1>[ \t]*$/;
 const MEDIA_RE = /^<(video|audio|pdf|file|embed)\s+src="([^"]*)"[^>]*>(.*)<\/\1>[ \t]*$/;
-const IMAGE_RE = /^!\[((?:\\.|[^\\\]])*)\]\(([^\s)]+)\)[ \t]*$/;
+const IMAGE_RE = new RegExp(String.raw`^!\[(${IMAGE_ALT_SOURCE})\]\(([^\s)]+)\)[ \t]*$`);
 const DIVIDER_RE = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const HEADING_RE = /^(#{1,6})[ \t]+(\S.*)$/;
 const TODO_RE = /^[-*+][ \t]+\[([ xX])\](?:[ \t]+(.*))?$/;
