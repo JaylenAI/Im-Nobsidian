@@ -122,6 +122,17 @@ describe("10,000건을 넘는 data source — 창을 나눠 끝까지 읽는다"
     expect(sent).toEqual([["title", "st%3F"], ["title"], ["title", "st%3F"]]);
   });
 
+  // 말하지 않으면 보관한 행을 빼고 준다 — 새 볼트가 받지 못하고, 받아 둔 행은 사라진 것으로 보인다(2026-12-22 실측).
+  it("보관한 행까지 달라고 한다", async () => {
+    const query = vi
+      .spyOn(internal.dataSources, "query")
+      .mockResolvedValue({ results: [], next_cursor: null } as never);
+
+    await client.queryAllDatabasePages("db-1");
+
+    expect(query.mock.calls[0]![0]).toMatchObject({ archive_status: "all" });
+  });
+
   it("한도에 걸리면 만든 시각 차례로 다시 읽어 모든 행을 한 번씩 돌려준다", async () => {
     const rows = rowsOf(12);
     const server = fakeServer(rows);

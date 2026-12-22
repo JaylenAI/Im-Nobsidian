@@ -75,12 +75,22 @@ export function isNotionAccessDenied(error: unknown): boolean {
 /**
  * 페이지가 휴지통에 있는가. `archived` 는 API 2026-03-11 에서 빠지고 `in_trash` 만 남는다 — 지금 버전(2025-09-03)은
  * 둘 다 준다. 휴지통 판정을 이 함수 한 곳에 두어 버전을 올릴 때 여기만 고치게 한다.
+ *
+ * `in_trash` 가 있으면 그것만 본다 — 보관({@link isArchived})한 페이지를 `archived` 로 휴지통에 든 것으로 읽어 노트를 지우지 않게.
  */
 export function isTrashedOrArchived(page: {
   readonly in_trash?: boolean;
   readonly archived?: boolean;
 }): boolean {
-  return page.in_trash === true || page.archived === true;
+  return (page.in_trash ?? page.archived) === true;
+}
+
+/**
+ * 페이지를 보관했는가(`is_archived`) — 휴지통(`in_trash`)과 다르다. 보관한 페이지는 그대로 읽히지만 Notion 의 보기에서
+ * 빠지고, 조회는 말하지 않으면 주지 않는다(2026-12-22 문서 «Archived pages»).
+ */
+export function isArchived(page: object): boolean {
+  return (page as { readonly is_archived?: unknown }).is_archived === true;
 }
 
 /**
@@ -675,12 +685,16 @@ export class NotionClient {
   }
 
   /**
-   * 페이지의 아이콘 · 커버만 바꾼다 — `null` 은 지운다. 값은 `notion/decoration-values.ts` 가 만든 객체다.
+   * 페이지의 아이콘 · 커버 · 보관만 바꾼다 — `null` 은 지운다. 값은 `notion/decoration-values.ts` 가 만든 객체다.
    * 모르는 아이콘 이름 · 색이면 Notion 이 `validation_error` 로 거절하고 아무것도 바꾸지 않는다.
    */
   async updatePageDecorations(
     pageId: string,
-    decorations: { readonly icon?: unknown; readonly cover?: unknown },
+    decorations: {
+      readonly icon?: unknown;
+      readonly cover?: unknown;
+      readonly is_archived?: unknown;
+    },
   ): Promise<PageObjectResponse> {
     return this.withRateLimit(
       () =>
@@ -1153,6 +1167,9 @@ export class NotionClient {
           page_size: options?.pageSize ?? this.defaultPageSize,
           filter: options?.filter as never,
           sorts: options?.sorts as never,
+          // 말하지 않으면 보관한 행을 빼고 준다 — 새 볼트가 그 행을 받지 못하고, 받아 둔 행은 DB 에서 사라진 것으로
+          // 보인다. 휴지통의 행은 여전히 빠진다(2026-12-22 실측 — 두 판 모두 받는다).
+          archive_status: "all",
         }),
       DATA_SOURCE_QUERY,
     );

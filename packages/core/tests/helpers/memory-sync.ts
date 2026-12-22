@@ -154,6 +154,8 @@ export interface MemoryPage {
   /** 아이콘 · 커버 — Notion 이 돌려주는 모양. 없으면 undefined. */
   icon?: Record<string, unknown>;
   cover?: Record<string, unknown>;
+  /** 보관했는가 — 휴지통(`archived`)과 다르다. */
+  isArchived?: boolean;
 }
 
 /** Notion 에서 사람이 고친 것으로 적는 편집자 id. */
@@ -220,6 +222,7 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
     last_edited_by: { object: "user", id: page.lastEditedBy },
     archived: page.archived,
     in_trash: page.archived,
+    is_archived: page.isArchived ?? false,
     parent:
       page.parentType === "database"
         ? { type: "database_id", database_id: page.parent }
@@ -376,8 +379,12 @@ export function memoryNotion(options: MemoryNotionOptions = {}) {
   );
   // 아이콘 · 커버 — 돌려주는 모양으로 적는다. 올린 파일은 서명 주소의 파일로, `null` 은 지운다.
   client.updatePageDecorations.mockImplementation(
-    async (id: string, decorations: Record<string, Record<string, unknown> | null>) => {
+    async (
+      id: string,
+      { is_archived, ...decorations }: Record<string, Record<string, unknown> | null>,
+    ) => {
       const page = touch(id);
+      if (is_archived !== undefined) page.isArchived = is_archived as unknown as boolean;
       for (const key of ["icon", "cover"] as const) {
         if (!(key in decorations)) continue;
         const value = decorations[key];
