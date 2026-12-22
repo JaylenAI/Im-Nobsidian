@@ -46,6 +46,17 @@ describe("두 볼트 판정", () => {
     expect(r).toMatchObject({ unexplained: ["m.md"], pass: false });
   });
 
+  it("강조의 표기(`_` · `*`)만 다르면 설명하고, 낱말 속 밑줄 · 코드 · 다른 글은 설명하지 않는다", () => {
+    const judge = (a: string, b: string) => judgeVaults(vault({ "a.md": a }), vault({ "a.md": b }));
+    expect(judge("가 _나_ 다 __라__\n", "가 *나* 다 **라**\n")).toMatchObject({
+      explained: { "emphasis-mark": ["a.md"] },
+      pass: true,
+    });
+    expect(judge("a_b_c\n", "a*b*c\n").pass).toBe(false);
+    expect(judge("`_나_`\n", "`*나*`\n").pass).toBe(false);
+    expect(judge("_나_ 다\n", "*나* 라\n").pass).toBe(false);
+  });
+
   it("`.base` 의 줄 차례만 다르면 설명하고, `.md` 는 설명하지 않는다", () => {
     const a = "properties:\n  a: 1\n  b: 2\n";
     const b = "properties:\n  b: 2\n  a: 1\n";
