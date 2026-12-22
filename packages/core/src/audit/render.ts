@@ -32,6 +32,8 @@ export interface RenderLineRule {
   readonly code: string;
   readonly label: string;
   readonly re: RegExp;
+  /** 목록 항목의 자식이면 정상인 규칙 — 항목 내용보다 네 칸 넘게 깊을 때만 결함이다. */
+  readonly unlessListChild?: true;
 }
 
 export const RENDER_LINE_RULES: readonly RenderLineRule[] = [
@@ -40,7 +42,9 @@ export const RENDER_LINE_RULES: readonly RenderLineRule[] = [
     label: "콜아웃 4칸+ 들여쓰기",
     // Obsidian 은 절대 들여쓰기 4칸부터 들여쓰기 코드블록으로 오파싱한다.
     // 콜아웃이 통째로 회색 코드 상자가 되어 서식이 전부 죽는다.
+    // 목록 항목의 자식 콜아웃은 제대로 그린다(2026-12-22 1.12.4 실측).
     re: /^(?: {4,}|\t)+>\s*\[!(?!\[)/,
+    unlessListChild: true,
   },
   {
     code: "②",
@@ -221,12 +225,15 @@ export function lintRenderedMarkdown(markdown: string): RenderFinding[] {
   const inCode = lines.map(() => false);
   for (const b of blocks) for (let j = b.open + 1; j < b.end; j++) inCode[j] = true;
   const structureFree = structureFreeLines(lines, blocks);
+  const tooDeep = (i: number) =>
+    leadWidth(lines[i]!) - containerContentWidth(lines, structureFree, i) >= CODE_INDENT;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     // 코드 안의 태그 · 들여쓰기는 사용자가 적은 예제 글자다 — `<details>` · `<span color>` HTML 예제.
     for (const rule of inCode[i] ? [] : RENDER_LINE_RULES) {
-      if (rule.re.test(line)) findings.push({ code: rule.code, label: rule.label, line: i + 1 });
+      if (!rule.re.test(line) || (rule.unlessListChild && !tooDeep(i))) continue;
+      findings.push({ code: rule.code, label: rule.label, line: i + 1 });
     }
 
     // ⑤ 4칸 들여쓴 펜스 — 목록 항목의 자식이면 정상이다(4칸 목록 들여쓰기, S-24). 목록 · 콜아웃

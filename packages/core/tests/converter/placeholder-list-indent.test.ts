@@ -41,4 +41,15 @@ describe("목록 속 첨부 자리표시자의 들여쓰기", () => {
     const note = "문단\n  ![[att/a.png]]\n";
     expect(roundTrip(note)).toBe(roundTrip(roundTrip(note)));
   });
+
+  it("Notion 이 마커의 `:` 을 escape 해 돌려줘도 임베드로 되돌린다", () => {
+    const exported = "> 📎 a.png %% im-nobsidian\\:local-image\\:att/a.png %%\n\n글 %%주석 아님%%";
+    const received = createDefaultPipeline().convertToMarkdown(
+      notionEnhancedToObsidian(exported),
+      PULL,
+    );
+    expect(received).toContain("![[att/a.png]]");
+    expect(received).toContain("%\\%주석 아님%\\%");
+    expect(received).not.toContain("im-nobsidian");
+  });
 });
