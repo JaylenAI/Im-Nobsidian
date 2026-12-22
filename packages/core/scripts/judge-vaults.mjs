@@ -5,8 +5,8 @@
  * 판정 규칙(API 한계 목록)은 `src/audit/vault-judge.ts` 에 있다. 설명하지 못한 차이 · 한쪽에만 있는 파일이 하나라도
  * 있으면 종료코드 1.
  *
- * 견주지 않는 것: 이 도구 · Obsidian 의 설정과 상태(`.im-nobsidian` · `.obsidian` · `.trash` · `.git`) — 볼트마다 다른 것이
- * 맞다.
+ * 견주지 않는 것: 점으로 시작하는 파일 · 폴더 — 동기화가 다루지 않는다(`NodeVaultFS`). 이 도구 · Obsidian · git 의 설정과 상태라
+ * 볼트마다 다른 것이 맞다. CLI 의 `init` 은 `.gitignore` 를 두고 플러그인은 두지 않는다.
  *
  * 사용: node packages/core/scripts/judge-vaults.mjs <원래 볼트> <새 볼트> [--json] [--paths]
  *       --paths 면 다른 파일의 경로를 낸다 — 실데이터 볼트에는 쓰지 않는다(이름이 나간다). 기본은 개수만.
@@ -15,15 +15,14 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { judgeVaults, VAULT_API_LIMITS, INTERNAL_DIR } from "../dist/index.js";
-
-const SKIP_DIRS = new Set([INTERNAL_DIR, ".obsidian", ".trash", ".git"]);
+import { judgeVaults, VAULT_API_LIMITS } from "../dist/index.js";
 
 function readVault(root, dir = root, out = new Map()) {
   for (const name of readdirSync(dir)) {
+    if (name.startsWith(".")) continue;
     const full = join(dir, name);
     if (statSync(full).isDirectory()) {
-      if (!SKIP_DIRS.has(name)) readVault(root, full, out);
+      readVault(root, full, out);
       continue;
     }
     out.set(relative(root, full).split(sep).join("/"), readFileSync(full));
