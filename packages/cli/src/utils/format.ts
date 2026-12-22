@@ -3,6 +3,7 @@ import type {
   DatabaseMove,
   FullScanReason,
   ProgressItem,
+  OverLimitSkip,
   ReadOnlySkip,
   RemoteScanInfo,
   SchemaFollowed,
@@ -454,5 +455,23 @@ export function readOnlySkipLines(
         "다음 pull 이 Notion 값으로 되돌립니다:",
     ),
     ...skips.map((skip) => `  ${skip.path} — ${skip.properties.join(", ")}`),
+  ];
+}
+
+/** 개수 한도(「한 개만」)를 넘어 올리지 않은 속성 — 볼트의 값은 그대로 두고, 줄이면 다음 push 가 보낸다. 없으면 빈 목록. */
+export function overLimitSkipLines(skips: readonly OverLimitSkip[] | undefined): string[] {
+  if (!skips || skips.length === 0) return [];
+  const count = skips.reduce((sum, skip) => sum + skip.properties.length, 0);
+  return [
+    chalk.yellow(
+      `⚠ 속성 ${count}개는 Notion 이 받는 개수를 넘어 올리지 않았습니다 — Notion 의 값은 그대로입니다. 노트에서 줄이면 다음 push 가 올립니다:`,
+    ),
+    ...skips.map(
+      (skip) =>
+        `  ${skip.path} — ` +
+        skip.properties
+          .map(({ name, limit, given }) => `${name}(${given}개 · ${limit}개까지)`)
+          .join(", "),
+    ),
   ];
 }

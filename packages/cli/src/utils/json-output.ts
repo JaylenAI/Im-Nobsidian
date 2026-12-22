@@ -4,6 +4,7 @@ import type {
   FailedOperation,
   PullResult,
   PushResult,
+  OverLimitSkip,
   ReadOnlySkip,
   RemoteScanInfo,
   SchemaFollowed,
@@ -40,6 +41,7 @@ export interface PushJson {
   readonly failed: readonly FailedOperation[];
   /** 볼트에서 고쳤지만 올리지 않은 읽기 전용 속성 — 다음 pull 이 Notion 값으로 되돌린다. churn 에 들지 않는다. */
   readonly readOnlySkipped: readonly ReadOnlySkip[];
+  readonly overLimitSkipped: readonly OverLimitSkip[];
   /** 볼트에서 지웠지만 Notion 에서 지우지 않은 노트(deleteSync 꺼짐) — 다음 pull 이 되살린다. churn 에 들지 않는다. */
   readonly unsentDeletions: readonly string[];
   /** 볼트에서 바꾼 DB 속성 이름을 Notion 열 이름으로 바꾼 것(ADR-045) — churn 에 든다. */
@@ -128,6 +130,7 @@ export function pushJson(result: PushResult): PushJson {
     files: result.uploadedFiles ?? 0,
     failed: result.failed,
     readOnlySkipped: result.readOnlySkipped ?? [],
+    overLimitSkipped: result.overLimitSkipped ?? [],
     unsentDeletions: result.unsentDeletions ?? [],
     renamedProperties: result.renamedProperties ?? [],
     schemaEdits: result.schemaEdits ?? [],

@@ -586,6 +586,7 @@ export class SyncOrchestrator {
     this.placement.resetUnpreparedFolders();
     this.databaseCreator.reset();
     this.pusher.takeReadOnlySkips(); // 지난 실행이 중간에 끝나 남긴 것은 버린다
+    this.pusher.takeOverLimitSkips();
     this.pusher.takePlacementChanges();
     if (!options?.dryRun) await this.recovery.recoverInterruptedPushOps();
 
@@ -1060,6 +1061,7 @@ export class SyncOrchestrator {
     this.stateDb.clearCompletedOperations();
 
     const placementChanges = this.pusher.takePlacementChanges();
+    const overLimitSkipped = this.pusher.takeOverLimitSkips();
     return {
       createdDatabases: this.databaseCreator.createdCount,
       created: counts.created,
@@ -1070,6 +1072,7 @@ export class SyncOrchestrator {
       failed,
       duration: Date.now() - startTime,
       readOnlySkipped: this.pusher.takeReadOnlySkips(),
+      ...(overLimitSkipped.length > 0 ? { overLimitSkipped } : {}),
       ...(unsentDeletions.length > 0 ? { unsentDeletions } : {}),
       ...(renamed.applied.length > 0 ? { renamedProperties: renamed.applied } : {}),
       ...(edited.applied.length > 0 ? { schemaEdits: edited.applied } : {}),

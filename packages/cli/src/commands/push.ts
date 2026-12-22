@@ -7,6 +7,7 @@ import {
   progress,
   summary,
   duration,
+  overLimitSkipLines,
   readOnlySkipLines,
   unsentDeletionLines,
   renamedPropertyLines,
@@ -95,6 +96,7 @@ export const pushCommand = new Command("push")
       }
       for (const line of readOnlySkipLines(result.readOnlySkipped, options.dryRun))
         console.log(`  ${line}`);
+      for (const line of overLimitSkipLines(result.overLimitSkipped)) console.log(`  ${line}`);
       for (const line of unsentDeletionLines(result.unsentDeletions, options.dryRun)) {
         console.log(`  ${line}`);
       }

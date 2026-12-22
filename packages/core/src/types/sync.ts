@@ -170,6 +170,11 @@ export interface PushResult {
    */
   readonly readOnlySkipped?: readonly ReadOnlySkip[];
   /**
+   * Notion 이 받는 개수를 넘어 올리지 않은 속성(「한 개만」 으로 둔 파일 · 사람 · relation) — 볼트와 Notion 의 값이
+   * 다른 채 남고, 노트에서 줄이면 다음 push 가 보낸다. 없으면 생략.
+   */
+  readonly overLimitSkipped?: readonly OverLimitSkip[];
+  /**
    * 볼트에서 지웠지만 Notion 에서 지우지 않은 노트(`sync.deleteSync` 꺼짐) — 다음 pull 이 Notion 에서 되살린다.
    * 예전에는 아무 말 없이 대기로 적기만 해, 지운 파일이 다음 pull 에 말없이 돌아왔다(D8). 없으면 빈 목록 · 생략.
    */
@@ -255,6 +260,18 @@ export interface PropertyRename {
 export interface ReadOnlySkip {
   readonly path: string;
   readonly properties: readonly string[];
+}
+
+/** 노트 하나에서 개수 한도를 넘어 올리지 않은 속성. */
+export interface OverLimitSkip {
+  readonly path: string;
+  readonly properties: readonly {
+    readonly name: string;
+    /** Notion 이 받는 개수. */
+    readonly limit: number;
+    /** 노트에 적힌 개수. */
+    readonly given: number;
+  }[];
 }
 
 /**
