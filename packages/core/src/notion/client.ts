@@ -172,6 +172,15 @@ export class DiscoveryTooLargeError extends Error {
 }
 
 /**
+ * 옛 글과 새 글을 함께 싣는 요청의 크기 한도 — Notion 은 요청이 500KB 안팎을 넘으면 413 으로 거절한다(2026-12-22
+ * 실측: 합쳐 428KB 는 받고 514KB 는 거절).
+ */
+const SWAP_MAX_BYTES = 440_000;
+
+/** 옛 글이 본문에 없거나 여럿이라 치환하지 않았다는 거절. */
+const SWAP_MISMATCH_RE = /^(?:No|Multiple) matches found\b/i;
+
+/**
  * 두 번 적용되면 결과가 달라지는 쓰기 — 모호한 실패(타임아웃 · 5xx)에서 다시 보내지 않는다.
  * 판정 기준은 {@link NotionClient} 의 `withRateLimit` 주석에 있다.
  */
@@ -181,6 +190,15 @@ const CREATES_BLOCKS = { idempotent: false, createsBlocks: true } as const;
 
 /** data source 조회 — 창 예산에 더해 조회끼리의 간격을 지킨다. */
 const DATA_SOURCE_QUERY = { dataSourceQuery: true } as const;
+
+/** 읽은 페이지 본문 — `markdown` 은 이 도구 안에서 쓰는 판(v1)의 글이다. */
+export type PageMarkdown = PageMarkdownResponse & {
+  /**
+   * Notion 이 돌려준 원문(v2) 전체 — {@link NotionClient.swapPageMarkdown} 이 «옛 글» 로 밝힌다. 잘렸거나 읽지 못한
+   * 블록이 있으면 없다.
+   */
+  readonly raw?: string;
+};
 
 /** {@link NotionClient.searchRecentPages} 의 한 줄. */
 export interface RecentPage {
@@ -721,9 +739,10 @@ export class NotionClient {
    * {@link completeTruncatedMarkdown}). 돌려준 `unknown_block_ids` 는 권한이 닿지 않아 끝내
    * 읽지 못한 블록이고, 그 자리는 원래 블록을 지키는 태그로 남아 있다.
    */
-  async getPageMarkdown(pageId: string): Promise<PageMarkdownResponse> {
+  async getPageMarkdown(pageId: string): Promise<PageMarkdown> {
+    const first = await this.retrieveMarkdown(pageId);
     const { response, refetched } = await completeTruncatedMarkdown(
-      await this.retrieveMarkdown(pageId),
+      first,
       (blockId) => this.retrieveMarkdown(blockId),
       { maxFetches: this.markdownCompletionMaxBlocks, isNotFound: isNotionObjectNotFound },
     );
@@ -736,17 +755,20 @@ export class NotionClient {
           (left > 0 ? ` — 권한이 없어 ${left}개는 자리표시로 남김` : ""),
       );
     }
-    return response;
+    // 채워 넣은 본문은 Notion 이 돌려준 한 덩어리가 아니다 — 옛 글로 밝힐 수 없다.
+    const { raw, ...rest } = response as PageMarkdown;
+    const whole = raw && !first.truncated && (first.unknown_block_ids ?? []).length === 0;
+    return whole ? { ...rest, raw } : rest;
   }
 
-  private async retrieveMarkdown(id: string): Promise<PageMarkdownResponse> {
+  private async retrieveMarkdown(id: string): Promise<PageMarkdown> {
     if (this.markdownVersion === "v1") {
       return this.withRateLimit(() => this.client.pages.retrieveMarkdown({ page_id: id }));
     }
     const response = await this.withRateLimit(() =>
       this.client.pages.retrieveMarkdown({ page_id: id, markdown_version: "v2" }),
     );
-    return this.fromV2(response, id);
+    return { ...this.fromV2(response, id), raw: response.markdown };
   }
 
   /** v2 응답 → v1 글. 북마크의 주소 · 캡션은 {@link v2Bookmarks} 에 둔다. */
@@ -802,6 +824,46 @@ export class NotionClient {
       }),
     );
     return body.markdown_version ? this.fromV2(response, pageId) : response;
+  }
+
+  /**
+   * 본문이 `raw`({@link PageMarkdown.raw}) 그대로일 때만 통째로 바꾼다 — 견주기와 쓰기를 Notion 이 한 번에 한다.
+   *
+   * `raw` 를 «옛 글» 로 밝힌 부분 치환이다. 본문이 바뀌어 옛 글을 찾지 못하면 Notion 은 거절하고 아무것도 쓰지 않는다.
+   * 전체를 치환해도 바뀌지 않은 블록의 id 는 남는다(2026-12-22 실측). 옛 글까지 실어 요청이 크기 한도를 넘을 페이지는
+   * 견주지 않고 {@link replacePageMarkdown} 으로 바꾼다.
+   *
+   * @returns 바꾼 뒤의 본문. 본문이 `raw` 와 달라 쓰지 않았으면 null.
+   */
+  async swapPageMarkdown(
+    pageId: string,
+    raw: string,
+    markdown: string,
+  ): Promise<PageMarkdownResponse | null> {
+    await this.learnBookmarks(pageId, markdown);
+    const update = { old_str: raw, new_str: this.toV2(markdown) };
+    if (new TextEncoder().encode(JSON.stringify(update)).length > SWAP_MAX_BYTES) {
+      return this.replacePageMarkdown(pageId, markdown);
+    }
+    try {
+      // 모호한 실패를 여기서 다시 보내면, 이미 쓴 본문과 견주어 «바뀌었다» 고 답한다 — 부르는 쪽이 가른다.
+      const response = await this.withRateLimit(
+        () =>
+          this.client.pages.updateMarkdown({
+            page_id: pageId,
+            type: "update_content",
+            markdown_version: "v2",
+            update_content: { content_updates: [update], allow_deleting_content: false },
+          }),
+        NOT_IDEMPOTENT,
+      );
+      return this.fromV2(response, pageId);
+    } catch (error) {
+      if (isNotionValidationError(error) && SWAP_MISMATCH_RE.test((error as Error).message)) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   async updatePageMarkdownPartial(
@@ -2613,7 +2675,7 @@ function isExplicitRejection(error: unknown): boolean {
  * 서버가 처리 도중 넘어졌다(5xx). Notion 문서도 503 을 "60초 안에 응답하지 못함" 으로
  * 적는다. 두 번 적용해도 결과가 같은 요청만 다시 보낸다.
  */
-function isAmbiguousFailure(error: unknown): boolean {
+export function isAmbiguousFailure(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const code = (error as { code?: unknown }).code;
   if (code === "notionhq_client_request_timeout" || code === "ECONNRESET" || code === "ETIMEDOUT") {

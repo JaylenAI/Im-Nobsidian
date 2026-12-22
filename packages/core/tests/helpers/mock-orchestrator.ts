@@ -169,6 +169,7 @@ export function createMockNotionClient() {
     getPageMarkdown: vi
       .fn()
       .mockResolvedValue({ markdown: "", truncated: false, unknown_block_ids: [] }),
+    swapPageMarkdown: vi.fn().mockResolvedValue(null),
     replacePageMarkdown: vi
       .fn()
       .mockResolvedValue({ markdown: "", truncated: false, unknown_block_ids: [] }),

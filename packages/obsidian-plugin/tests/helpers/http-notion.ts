@@ -220,6 +220,16 @@ export function httpNotion(rootId: string) {
         page.edited = now();
         return ok(markdownObject(page));
       }
+      if (method === "PATCH" && body.type === "update_content") {
+        const [{ old_str, new_str }] = body.update_content.content_updates;
+        const around = page.markdown.split(old_str);
+        if (around.length !== 2) {
+          return fail(400, "validation_error", `No matches found for "${old_str}".`);
+        }
+        page.markdown = around.join(new_str);
+        page.edited = now();
+        return ok(markdownObject(page));
+      }
     }
     if ((match = path.match(/^pages\/([0-9a-f-]+)$/))) {
       const page = find(match[1]!);

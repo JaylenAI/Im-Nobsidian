@@ -79,6 +79,7 @@ import {
   titleMayChange,
   titleProperty,
 } from "./note-title.js";
+import { hasUnsentEnds, RemoteBodyChangedError } from "./body-guard.js";
 import { replacePageBody } from "./page-body.js";
 import { isDatabaseMode, rowDatabaseOf } from "./parent-mode.js";
 import { remotePresence } from "./remote-deletion.js";
@@ -90,7 +91,7 @@ import {
   type RemoteDriftChecker,
 } from "./remote-drift.js";
 import { UpdateJournal } from "./update-journal.js";
-import { remoteBodyFingerprint, type RemotePageStamp } from "./remote-observation.js";
+import { editorOf, remoteBodyFingerprint, type RemotePageStamp } from "./remote-observation.js";
 import { columnsAddedByMove } from "./row-move-columns.js";
 import { sendWithinLimits } from "./property-limits.js";
 import { diffRowProperties, withUnsentProperties } from "./row-properties.js";
@@ -110,6 +111,8 @@ interface RowState {
 interface PushedBody {
   /** 바꾼 뒤 원격 본문의 지문({@link remoteBodyFingerprint}). 블록 방식으로 보냈으면 null. */
   readonly fingerprint: string | null;
+  /** 보내는 사이 Notion 에서 더한 글이 남아 있다 — 다음 pull 이 받아야 한다({@link hasUnsentEnds}). */
+  readonly unseenEdit: boolean;
   /** 그대로 둔 미디어 — 올린 미디어 기록에 다시 적는다. */
   readonly kept: readonly UploadedMedia[];
   /** 보낸 본문 — 남은 자리표시자만 올린다. */
@@ -643,20 +646,25 @@ export class PagePusher {
     // 덮어쓰기 전에 pull 하지 않은 Notion 편집이 없는지 본다(N-05). 본문 밖만 바뀌었으면 본문은
     // 쓰되 수정 시각을 올리지 않는다 — 원격의 제목 변경은 다음 pull 이 받는다.
     const remote = await this.livePage(record);
+    const overwrites = this.drift.overwritesRemote(record, options?.overwriteRemote === true);
+    const interrupted = !overwrites && this.drift.interruptedOwnWrite(record, remote, content);
     const drift: RemoteDrift =
-      this.drift.overwritesRemote(record, options?.overwriteRemote === true) ||
-      this.drift.interruptedOwnWrite(record, remote, content)
-        ? "none"
-        : await this.drift.remoteDrift(record, remote);
+      overwrites || interrupted ? "none" : await this.drift.remoteDrift(record, remote);
     refuseUnpulledBody(drift, path);
     const settles = drift === "none";
 
     const hash = computeHash(content);
     const pageId = record.notionPageId;
     const pushed = await this.journal.run(record.id, hash, () =>
-      this.pushUpdatePage(pageId, conversionResult.content, path),
+      this.pushUpdatePage(
+        pageId,
+        conversionResult.content,
+        path,
+        bodyExpectation(record, overwrites, interrupted),
+      ),
     );
     let bodyFingerprint = pushed.fingerprint;
+    let { unseenEdit } = pushed;
 
     // 코드 · 참조 · 첨부가 본문을 고쳤으면 고친 뒤의 지문을 다시 받는다.
     let touched = await this.fillDeferredBlocks(
@@ -669,7 +677,9 @@ export class PagePusher {
       touched = true;
     }
     if (touched) {
-      bodyFingerprint = await this.drift.remoteBodyFingerprintOf(record.notionPageId);
+      const settled = await this.fingerprintAfterTouch(pageId, bodyFingerprint);
+      bodyFingerprint = settled.fingerprint;
+      unseenEdit ||= settled.unseenEdit;
     }
 
     // 페이지는 속성이 제목뿐이다 — 나머지 frontmatter 는 본문 첫머리 YAML 블록으로 간다
@@ -727,6 +737,7 @@ export class PagePusher {
         aliases,
       });
     });
+    if (unseenEdit) this.leaveForPull(record.id, pageId, path);
     // 페이지는 본문을 늘 보낸다.
     return true;
   }
@@ -1498,8 +1509,10 @@ export class PagePusher {
     const remote = await this.livePage(record);
     // 행이 사는 data source 의 스키마로 — 합친 스키마는 다른 소스에만 있는 속성까지 보내 행 전체가 거절된다.
     const mapper = await this.rowSchemas.mapperFor(databaseId, dataSourceIdOf(remote));
+    const interrupted =
+      !options.overwriteRemote && this.drift.interruptedOwnWrite(record, remote, content);
     const drift: RemoteDrift =
-      options.overwriteRemote || this.drift.interruptedOwnWrite(record, remote, content)
+      options.overwriteRemote || interrupted
         ? "none"
         : await this.drift.remoteDrift(record, remote);
     const against = options.overwriteRemote
@@ -1530,9 +1543,9 @@ export class PagePusher {
     const bodyChanged = against?.body == null || against.body !== current.body;
     // 수정 시각을 올려도 되는가 — 원격의 변경을 모두 로컬이 덮었거나 원격이 그대로일 때만.
     const settles = drift === "none";
-    if (bodyChanged && !this.drift.overwritesRemote(record, options.overwriteRemote)) {
-      refuseUnpulledBody(drift, path);
-    }
+    const overwrites = this.drift.overwritesRemote(record, options.overwriteRemote);
+    if (bodyChanged && !overwrites) refuseUnpulledBody(drift, path);
+    let unseenEdit = false;
     let conversionResult: ConversionResult | null = null;
     let bodyFingerprint: string | null | undefined;
     if (bodyChanged) {
@@ -1551,9 +1564,15 @@ export class PagePusher {
       });
       const converted = conversionResult;
       const pushed = await this.journal.run(record.id, computeHash(content), () =>
-        this.pushUpdatePage(pageId, converted.content, path),
+        this.pushUpdatePage(
+          pageId,
+          converted.content,
+          path,
+          bodyExpectation(record, overwrites, interrupted),
+        ),
       );
       bodyFingerprint = pushed.fingerprint;
+      unseenEdit = pushed.unseenEdit;
       let touched = await this.fillDeferredBlocks(
         record.id,
         pageId,
@@ -1562,7 +1581,9 @@ export class PagePusher {
       );
       if (await this.syncEmbeddedMedia(pageId, conversionResult, path, pushed)) touched = true;
       if (touched) {
-        bodyFingerprint = await this.drift.remoteBodyFingerprintOf(pageId);
+        const settled = await this.fingerprintAfterTouch(pageId, bodyFingerprint);
+        bodyFingerprint = settled.fingerprint;
+        unseenEdit ||= settled.unseenEdit;
       }
     }
 
@@ -1642,6 +1663,7 @@ export class PagePusher {
         aliases: extractAliases(current.data),
       });
     });
+    if (unseenEdit) this.leaveForPull(record.id, pageId, path);
     // 볼트에서 고친 읽기 전용 속성은 보내지 못했다 — 사본에는 볼트의 값이 남고 Notion 은 그대로라, 우리가 쓴 그대로라
     // 보고 받지 않으면 둘이 영영 다르다. 다음 pull 이 내용으로 견주어 Notion 값으로 되돌리게 한다(알림과 같은 말).
     if (mapper.readOnlyKeys(withoutDecorations(skipped)).length > 0)
@@ -1906,12 +1928,15 @@ export class PagePusher {
    * 블록 방식은 노트의 미디어를 둘 수 없다 — 예전처럼 모두 다시 올린다. 페이지 끝의 폴더 첨부(ADR-056)는 노트 밖의 것이라
    * 블록째 두고 새 본문을 그 앞(맨 앞)에 넣는다.
    *
+   * @param expected 원격 본문이 이 지문일 때만 바꾼다({@link ReplacePageBodyOptions.expectedFingerprint}). 블록 방식은
+   *   견주며 쓸 길이 없다.
    * @returns 보낸 본문 · 그 지문 · 그대로 둔 미디어({@link PushedBody})
    */
   private async pushUpdatePage(
     pageId: string,
     markdownContent: string,
     notePath: string,
+    expected: string | null | undefined,
   ): Promise<PushedBody> {
     if (this.config.conversion.preferMarkdownApi !== false) {
       const deferred = deferSyncedReferences(obsidianToNotionEnhanced(markdownContent));
@@ -1925,6 +1950,14 @@ export class PagePusher {
       const written = await replacePageBody(this.notionClient, pageId, markdown, {
         databaseIdsOfBase: (basePath) => this.databaseIdsOfBase(basePath),
         unknownTagFallbacks: unknownTagFallbacks(markdownContent),
+        expectedFingerprint: expected,
+      }).catch((error: unknown) => {
+        if (error instanceof RemoteBodyChangedError) {
+          // 다음 pull 이 수정 시각만 보고 «그대로» 라 하지 않게.
+          this.markRemoteUnverified([pageId]);
+          getLogger().info(`[Im-Nobsidian] ${error.message}: ${notePath}`);
+        }
+        throw error;
       });
       // 응답의 본문은 다시 받은 본문과 같다 — 잘렸으면 온전한 본문을 다시 받는다.
       const fingerprint =
@@ -1933,6 +1966,7 @@ export class PagePusher {
           : remoteBodyFingerprint(written.markdown);
       return {
         fingerprint,
+        unseenEdit: expected !== undefined && hasUnsentEnds(markdown, written.markdown),
         kept,
         sent: markdown,
         syncedRefs: deferred.refs,
@@ -1970,7 +2004,41 @@ export class PagePusher {
         }
       }),
     );
-    return { fingerprint: null, kept: [], sent: nfm, syncedRefs: [], syncedRefText: "" };
+    return {
+      fingerprint: null,
+      unseenEdit: false,
+      kept: [],
+      sent: nfm,
+      syncedRefs: [],
+      syncedRefText: "",
+    };
+  }
+
+  /**
+   * 본문을 바꾼 뒤 코드 · 참조 · 첨부를 붙인 본문의 지문. 붙이는 사이 사람이 고쳤으면(마지막 편집자가 이 봇이 아니다)
+   * 그 글이 든 본문을 «우리가 쓴 것» 으로 적지 않는다.
+   */
+  private async fingerprintAfterTouch(
+    pageId: string,
+    before: string | null,
+  ): Promise<{ fingerprint: string | null; unseenEdit: boolean }> {
+    const fingerprint = await this.drift.remoteBodyFingerprintOf(pageId);
+    const { botUserId } = this.observation.context;
+    const editor = editorOf(await this.notionClient.getPage(pageId));
+    const unseenEdit = botUserId !== null && editor !== null && editor !== botUserId;
+    return unseenEdit ? { fingerprint: before, unseenEdit } : { fingerprint, unseenEdit };
+  }
+
+  /**
+   * 보내는 사이 Notion 에서 더한 글이 있다 — 원격 본문을 모르는 것으로 적어 다음 pull 이 받게 한다. 그 전에 push 하면
+   * pull 을 먼저 하라며 거절한다.
+   */
+  private leaveForPull(recordId: string, pageId: string, path: string): void {
+    this.stateDb.setNotionBodyFingerprint(recordId, null);
+    this.markRemoteUnverified([pageId]);
+    getLogger().info(
+      `[Im-Nobsidian] 보내는 사이 Notion 에서 고친 글이 있어 다음 pull 에서 받음: ${path}`,
+    );
   }
 
   /**
@@ -2049,6 +2117,18 @@ export class PagePusher {
       throw error;
     }
   }
+}
+
+/**
+ * 원격 본문이 지녀야 할 지문 — 덮어써도 되면 undefined(견주지 않음), 쓰다 끊긴 본문이면 null(지금 읽은 것이 기준).
+ */
+function bodyExpectation(
+  record: SyncRecord,
+  overwrites: boolean,
+  interrupted: boolean,
+): string | null | undefined {
+  if (overwrites) return undefined;
+  return interrupted ? null : record.notionBodyFingerprint;
 }
 
 /**
