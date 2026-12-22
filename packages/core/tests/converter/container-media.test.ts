@@ -138,7 +138,7 @@ describe("앞뒤 글과 끊기 — 자리표시자에 이어 붙을 자리만", 
       `<callout icon="📝">\n${T}제목\n${T}- 항목\n${T}${T}앞\n${T}${T}${image("a.png")}\n${T}${T}뒤\n${T}- 다음\n</callout>\n\n다음`,
     );
     expect(sent("> [!note] 제목\n> - 항목\n>   > 인용\n>   > ![[a.png]]\n> - 다음\n\n다음")).toBe(
-      `<callout icon="📝">\n${T}제목\n${T}- 항목\n${T}${T}> 인용\n\n${T}${T}${image("a.png")}\n${T}- 다음\n</callout>\n\n다음`,
+      `<callout icon="📝">\n${T}제목\n${T}- 항목\n${T}${T}> 인용\n${T}${T}${T}${image("a.png")}\n${T}- 다음\n</callout>\n\n다음`,
     );
   });
 
@@ -146,12 +146,12 @@ describe("앞뒤 글과 끊기 — 자리표시자에 이어 붙을 자리만", 
     expect(sent(COLUMNS_IN_TOGGLE)).not.toMatch(/📎[^\n]*\n\n/);
   });
 
-  it("컨테이너 안 일반 인용 속 임베드는 그 인용 밖, 컨테이너 안으로 떨어진다", () => {
+  it("컨테이너 안 일반 인용 속 임베드는 그 인용의 자식이다(ADR-073)", () => {
     expect(sent("> [!note] 제목\n> > 인용 앞\n> > ![[a.png]]\n> > 인용 뒤\n\n다음")).toBe(
-      `<callout icon="📝">\n${T}제목\n${T}> 인용 앞\n\n${T}${image("a.png")}\n\n${T}> 인용 뒤\n</callout>\n\n다음`,
+      `<callout icon="📝">\n${T}제목\n${T}> 인용 앞\n${T}${T}${image("a.png")}\n${T}${T}인용 뒤\n</callout>\n\n다음`,
     );
     expect(sent("> [!toggle]- 토글\n> > 인용 앞\n> > ![[a.png]]\n> > 인용 뒤\n\n다음")).toBe(
-      `<details>\n<summary>토글</summary>\n\n> 인용 앞\n\n${image("a.png")}\n\n> 인용 뒤\n\n</details>\n\n다음`,
+      `<details>\n<summary>토글</summary>\n\n> 인용 앞\n${T}${image("a.png")}\n${T}인용 뒤\n\n</details>\n\n다음`,
     );
   });
 });
@@ -192,16 +192,39 @@ describe("머리 줄의 임베드 — 제목에서 빼 첫 자식 줄로 내린�
   });
 });
 
+describe("일반 인용 속 임베드 — 인용의 자식 자리표시자(ADR-073)", () => {
+  it.each([
+    [
+      "일반 인용",
+      "> 인용 앞\n> ![[a.png]]\n> 인용 뒤",
+      `> 인용 앞\n${T}${image("a.png")}\n${T}인용 뒤`,
+    ],
+    ["임베드만 든 인용", "> ![[a.png]]", `>\n${T}${image("a.png")}`],
+    ["글 사이의 임베드", "> 앞 ![[a.png]] 뒤", `> 앞\n${T}${image("a.png")}\n${T}뒤`],
+  ])("%s", (_name, note, expected) => {
+    expect(sent(`${note}\n\n다음`)).toBe(`${expected}\n\n다음`);
+  });
+});
+
+describe("Obsidian 이 콜아웃으로 그리는 다른 머리도 콜아웃이다(1.12.4 실측)", () => {
+  it.each([
+    ["`>` 뒤 공백 없는 머리", ">[!note] 제목\n>앞\n>![[a.png]]\n>뒤 줄", "앞"],
+    ["종류에 낱말 글자가 아닌 것", "> [!my-type] 제목\n> 앞\n> ![[a.png]]\n> 뒤 줄", "앞"],
+    ["본문 줄에 공백이 없는 콜아웃", "> [!note] 제목\n>앞\n> ![[a.png]]\n> 뒤 줄", "앞"],
+  ])("%s", (_name, note, first) => {
+    expect(sent(`${note}\n\n다음`)).toMatch(/^<callout( icon="📝")?>\n/);
+    expect(sent(`${note}\n\n다음`)).toContain(
+      `\n${T}제목\n${T}${first}\n${T}${image("a.png")}\n${T}뒤 줄\n</callout>\n\n다음`,
+    );
+  });
+});
+
 describe("변환기가 컨테이너로 보지 않는 인용 — 예전처럼 인용 밖으로 낸다", () => {
   // 이 인용들은 Notion 에 일반 인용으로 간다. 그 안에 자리표시자를 겹쳐 두면 Notion 이 앞뒤 글과
   // 이어 붙여, 이미지로 교체할 때 그 글이 함께 지워진다.
   const PLAIN: Array<[string, string]> = [
-    ["일반 인용", "> 인용 앞\n> ![[a.png]]\n> 인용 뒤"],
-    ["`>` 뒤 공백 없는 머리", ">[!note] 제목\n>앞\n>![[a.png]]\n>뒤 줄"],
-    ["종류에 낱말 글자가 아닌 것", "> [!my-type] 제목\n> ![[a.png]]\n> 뒤 줄"],
     ["접기 표시 없는 토글", "> [!toggle] 제목\n> ![[a.png]]\n> 뒤 줄"],
     ["대문자 토글", "> [!Toggle]- 제목\n> ![[a.png]]\n> 뒤 줄"],
-    ["일반 인용 속 콜아웃", "> 인용\n> > [!note] 안\n> > ![[a.png]]"],
   ];
 
   it.each(PLAIN)("%s", (_name, note) => {
@@ -211,11 +234,10 @@ describe("변환기가 컨테이너로 보지 않는 인용 — 예전처럼 인
     expect(out).not.toContain("<details");
   });
 
-  it("본문이 `> ` 꼴에서 끊긴 콜아웃 — 끊긴 뒤의 임베드는 콜아웃 밖이다", () => {
-    // 변환기는 콜아웃 본문을 `> ` · `>` 줄까지만 받는다. `>붙은 줄` 부터는 일반 인용이다.
-    const out = sent("> [!note] 제목\n>붙은 줄\n> ![[a.png]]\n> 뒤 줄\n\n다음");
-    expect(out).toContain(`<callout icon="📝">\n${T}제목\n</callout>`);
-    expect(out.split("\n")).toContain(image("a.png"));
+  it("일반 인용 속 콜아웃의 임베드는 그 콜아웃 안이다", () => {
+    expect(sent("> 인용\n> > [!note] 안\n> > ![[a.png]]\n\n다음")).toBe(
+      `> 인용\n${T}<callout icon="📝">\n${T}${T}안\n${T}${T}${image("a.png")}\n${T}</callout>\n\n다음`,
+    );
   });
 });
 
@@ -238,7 +260,11 @@ describe("pushContainerKind — 변환기와 같은 규칙", () => {
   ];
 
   it.each(HEADS)("%s", (head) => {
-    const out = obsidianToNotionEnhanced(`${head}\n> 본문`).trimStart();
+    // 네 칸 들인 머리는 목록 안에서만 콜아웃이다 — 밖에서는 들여쓴 코드다.
+    const deep = head.startsWith("    ");
+    const out = obsidianToNotionEnhanced(`${deep ? "- 가\n  - 나\n" : ""}${head}\n> 본문`)
+      .replace(/^- 가\n {2}- 나\n/, "")
+      .trimStart();
     const actual = out.startsWith("<callout")
       ? "callout"
       : out.startsWith("<details")
