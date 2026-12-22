@@ -153,6 +153,27 @@ describe("같은 토큰을 쓰는 다른 기기의 같은 분 쓰기", () => {
     expect(notion.pages.get(pageId)!.body).toContain("끝 줄 B");
   });
 
+  it.each([["만든"], ["고친"]])(
+    "%s 분 안에 다시 받아도 Notion 이 그대로면 노트를 받은 모양으로 다시 쓰지 않는다",
+    async (when) => {
+      const a = device();
+      // Notion 을 다녀오면 표기가 달라지는 글.
+      const note = "가 \\| 나 __굵게__\n\n\n\n* 목록\n";
+      at("10:00:05");
+      a.vault.write("Note.md", when === "만든" ? note : "처음\n");
+      await a.sync.push();
+      if (when === "고친") {
+        at("10:01:05");
+        a.vault.write("Note.md", note);
+        expect(await a.sync.push()).toMatchObject({ updated: 1, failed: [] });
+      }
+      at(when === "만든" ? "10:00:40" : "10:01:40");
+
+      expect(await a.sync.pull()).toMatchObject({ updated: 0, conflicts: [], failed: [] });
+      expect(a.vault.read("Note.md")).toBe(note);
+    },
+  );
+
   it("만든 페이지를 다시 읽지 못해도 만든 것은 그대로다", async () => {
     const a = device();
     at("10:00:05");
