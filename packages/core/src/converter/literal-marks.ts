@@ -1,4 +1,4 @@
-import { MARKER_TOKEN_RE } from "../constants/markers.js";
+import { MARKER_BRAND_RE, MARKER_PAYLOAD_CHAR, MARKER_TOKEN_RE } from "../constants/markers.js";
 import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
 import { findComments } from "./comments.js";
 import { mapOutsideMathAndCode } from "./literal-escapes.js";
@@ -14,6 +14,12 @@ export const HIGHLIGHT_REGEX = new LookbehindRegExp(
 );
 
 /**
+ * Notion 이 돌려준 마커 — `:` 을 escape 해 `%% im-nobsidian\:local-image\:… %%` 로 적는다(2026-12-22 실측). 그대로 두면
+ * 마커로 보이지 않아 올리지 못한 첨부의 자리표시자가 노트에 글자로 남았다.
+ */
+const ESCAPED_MARKER_RE = new RegExp(`%%\\s*${MARKER_BRAND_RE}\\\\:${MARKER_PAYLOAD_CHAR}*%%`, "g");
+
+/**
  * pull — Notion 에 글자로 적힌 `==글==` · `%%글%%` 을 볼트에서도 글자로.
  *
  * Notion 에는 없는 표기라 escape 없이 온다. 그대로 두면 Obsidian 은 형광으로 칠하고, `%%` 사이는 주석으로 숨긴다 — 그
@@ -22,7 +28,8 @@ export const HIGHLIGHT_REGEX = new LookbehindRegExp(
  *
  * 변환기의 마커(`%%im-nobsidian:…%%`)를 만들기 전에 부른다.
  */
-export function receiveLiteralMarks(markdown: string): string {
+export function receiveLiteralMarks(received: string): string {
+  const markdown = received.replace(ESCAPED_MARKER_RE, (marker) => marker.replaceAll("\\:", ":"));
   const hidden = findComments(markdown).some((comment) => comment.style === "obsidian");
   if (!hidden && !markdown.includes("==")) return markdown;
   return mapOutsideMathAndCode(markdown, (text) => {
