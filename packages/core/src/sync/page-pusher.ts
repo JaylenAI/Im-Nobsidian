@@ -29,6 +29,7 @@ import type {
   FileType,
   LocalChange,
   PlacementChange,
+  OverLimitSkip,
   ReadOnlySkip,
   SyncRecord,
 } from "../types/sync.js";
@@ -91,6 +92,7 @@ import {
 import { UpdateJournal } from "./update-journal.js";
 import { remoteBodyFingerprint, type RemotePageStamp } from "./remote-observation.js";
 import { columnsAddedByMove } from "./row-move-columns.js";
+import { sendWithinLimits } from "./property-limits.js";
 import { diffRowProperties, withUnsentProperties } from "./row-properties.js";
 import type { RowSchemaCache } from "./row-schema-cache.js";
 import { dataSourceIdOf } from "./schema-ledger.js";
@@ -205,6 +207,25 @@ export class PagePusher {
       .map(([path, properties]) => ({ path, properties }));
     this.readOnlySkips.clear();
     return skips;
+  }
+
+  /** 이번 실행에서 개수 한도를 넘어 올리지 않은 속성 — 노트 경로별. */
+  private readonly overLimitSkips = new Map<string, OverLimitSkip["properties"]>();
+
+  /** 개수 한도를 넘어 올리지 않은 속성을 꺼낸다(목록은 비운다). */
+  takeOverLimitSkips(): OverLimitSkip[] {
+    const skips = [...this.overLimitSkips]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([path, properties]) => ({ path, properties }));
+    this.overLimitSkips.clear();
+    return skips;
+  }
+
+  /** 한도를 넘어 보내지 않은 속성을 적고 그 이름을 돌려준다. */
+  private noteOverLimit(path: string, overLimit: OverLimitSkip["properties"]): string[] {
+    if (overLimit.length > 0) this.overLimitSkips.set(path, overLimit);
+    else this.overLimitSkips.delete(path);
+    return overLimit.map(({ name }) => name);
   }
 
   /**
@@ -1286,15 +1307,22 @@ export class PagePusher {
         payload: JSON.stringify({ path, parentId: databaseId, parentType: "database", title }),
       });
 
-    const created = await this.pushCreatePage(
-      databaseId,
-      "database",
-      title,
-      conversionResult.content,
+    const { result, sent, overLimit } = await sendWithinLimits(
       properties,
-      { path, frontmatter: current.data },
-      source,
+      mapper,
+      (within) =>
+        this.pushCreatePage(
+          databaseId,
+          "database",
+          title,
+          conversionResult.content,
+          within,
+          { path, frontmatter: current.data },
+          source,
+        ),
+      true,
     );
+    const created = result!;
     const { page } = created;
 
     // 매핑을 먼저 적는다 — 첨부 업로드가 실패해도 다음 시도는 새로 만들지 않고 갱신한다.
@@ -1316,14 +1344,16 @@ export class PagePusher {
     const settled = await this.finishCreatedPage(mapping.id, created, conversionResult, path);
     this.markRemoteUnverified(
       mapper
-        .relationKeys(Object.keys(properties))
+        .relationKeys(Object.keys(sent))
         .flatMap((key) => mapper.relationTargets(current.data[key])),
     );
 
-    // 보내지 못한 relation 은 사본에서 빼 둔다 — 파일과 사본이 달라 다음 push 가 다시 고른다.
-    const unsent = mapper.relationKeys(skipped);
+    // 보내지 못한 relation 과 한도를 넘은 속성은 사본에서 빼 둔다 — 파일과 사본이 달라 다음 push 가 다시 고른다.
+    // 한도는 다시 보내도 같다 — 이번 실행의 되풀이(unsentRelations)에는 넣지 않는다.
+    const relations = mapper.relationKeys(skipped);
+    const unsent = [...relations, ...this.noteOverLimit(path, overLimit)];
     const snapshot = unsent.length > 0 ? withUnsentProperties(content, unsent, null) : content;
-    if (unsent.length > 0) this.unsentRelations.add(path);
+    if (relations.length > 0) this.unsentRelations.add(path);
     const fileStat = unsent.length > 0 ? null : await this.vaultFs.getFileStat(path);
     this.stateDb.transaction(() => {
       this.stateDb.upsert({
@@ -1552,12 +1582,15 @@ export class PagePusher {
     // notionLastEdited 는 서버가 돌려준 값으로 적는다(pushUpdate 와 같은 이유 — I5).
     // 보낸 것이 없으면(스키마에 없는 키만 바뀜) 원격은 그대로이므로 옛 값을 둔다.
     let written: RemotePageStamp | null = null;
-    if (Object.keys(properties).length > 0) {
-      written = await this.notionClient.updatePageProperties(pageId, properties);
+    const { result, sent, overLimit } = await sendWithinLimits(properties, mapper, (within) =>
+      this.notionClient.updatePageProperties(pageId, within),
+    );
+    if (result) {
+      written = result;
       // 새로 가리킨 행과 더는 가리키지 않는 행 둘 다 반대쪽 relation 이 바뀐다.
       this.markRemoteUnverified(
         mapper
-          .relationKeys(Object.keys(properties))
+          .relationKeys(Object.keys(sent))
           .flatMap((key) => [
             ...mapper.relationTargets(current.data[key]),
             ...mapper.relationTargets(against?.properties[key]),
@@ -1575,14 +1608,15 @@ export class PagePusher {
       );
     }
 
-    // 보내지 못한 relation 은 Notion 에 남은 값으로 사본에 적는다(pushCreateRow 와 같은 이유). 파일의
-    // 시각 · 크기도 적지 않는다 — 적으면 빠른 변경 감지가 이 노트를 그대로라고 본다.
-    const unsent = mapper.relationKeys(skipped);
+    // 보내지 못한 relation 과 한도를 넘은 속성은 Notion 에 남은 값으로 사본에 적는다(pushCreateRow 와 같은 이유).
+    // 파일의 시각 · 크기도 적지 않는다 — 적으면 빠른 변경 감지가 이 노트를 그대로라고 본다.
+    const relations = mapper.relationKeys(skipped);
+    const unsent = [...relations, ...this.noteOverLimit(path, overLimit)];
     const snapshot =
       unsent.length > 0
         ? withUnsentProperties(content, unsent, against?.properties ?? null)
         : content;
-    if (unsent.length > 0) this.unsentRelations.add(path);
+    if (relations.length > 0) this.unsentRelations.add(path);
     else this.unsentRelations.delete(path);
     const hash = computeHash(snapshot);
     const fileStat = unsent.length > 0 ? null : await this.vaultFs.getFileStat(path);
@@ -1612,7 +1646,7 @@ export class PagePusher {
     // 보고 받지 않으면 둘이 영영 다르다. 다음 pull 이 내용으로 견주어 Notion 값으로 되돌리게 한다(알림과 같은 말).
     if (mapper.readOnlyKeys(withoutDecorations(skipped)).length > 0)
       this.markRemoteUnverified([pageId]);
-    return bodyChanged || Object.keys(properties).length > 0 || decorated !== null;
+    return bodyChanged || Object.keys(sent).length > 0 || decorated !== null;
   }
 
   /**

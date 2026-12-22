@@ -8,6 +8,7 @@ import {
   operationLabel,
   summary,
   duration,
+  overLimitSkipLines,
   readOnlySkipLines,
   restoredLines,
   trashedKeptLines,
@@ -133,6 +134,7 @@ export const syncCommand = new Command("sync")
       console.log(`  ${duration(result.duration)}`);
       for (const line of readOnlySkipLines(pushResult.readOnlySkipped, options.dryRun))
         console.log(`  ${line}`);
+      for (const line of overLimitSkipLines(pushResult.overLimitSkipped)) console.log(`  ${line}`);
       for (const line of schemaFollowedLines(pullResult.schemaFollowed)) console.log(`  ${line}`);
       for (const line of trashedKeptLines(pullResult.remoteTrashed)) console.log(`  ${line}`);
       for (const line of restoredLines(pullResult.restoredPaths, options.dryRun)) {

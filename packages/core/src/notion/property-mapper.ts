@@ -84,6 +84,43 @@ function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+/** 사람 속성의 한 칸 — 사용자이거나 권한 그룹(`object: "group"`). */
+interface PersonResponse {
+  readonly object?: string;
+  readonly id: string;
+  readonly name?: string | null;
+  readonly person?: { readonly email?: string };
+}
+
+type PersonRequest = { object: "user" | "group"; id: string };
+
+/** frontmatter 에 적는 사람 이름. */
+function personLabel(person: PersonResponse): string {
+  return person.name || person.person?.email || person.id;
+}
+
+/** 원격 사람 속성의 이름 → 보낼 꼴. 같은 이름이 여럿이면 Notion 의 차례대로 쓴다. */
+function remotePeopleOf(remote: unknown): Map<string, PersonRequest[]> {
+  const found = new Map<string, PersonRequest[]>();
+  for (const person of asArray<PersonResponse>((remote as { people?: unknown } | null)?.people)) {
+    const request: PersonRequest = {
+      object: person.object === "group" ? "group" : "user",
+      id: person.id,
+    };
+    const label = personLabel(person);
+    found.set(label, [...(found.get(label) ?? []), request]);
+  }
+  return found;
+}
+
+function decoded(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
 export interface WikilinkResolver {
   resolve(title: string): string | null;
   /** 대상 DB(`parentIds`)의 행 가운데서만 — relation 값. 없으면 {@link resolve} 로 찾는다. */
@@ -134,7 +171,7 @@ export interface PropertyChangeContext {
   readonly current?: Readonly<Record<string, unknown>>;
   /**
    * 원격 페이지의 지금 속성(`page.properties`) — 글 속성 · 제목은 이 서식 위에 바뀐 글자만 고친다
-   * ({@link patchRichText}). 없으면 평문으로 보낸다.
+   * ({@link patchRichText}). 없으면 평문으로 보낸다. 사람 속성은 여기 있는 사람 · 그룹의 id 를 그대로 다시 쓴다.
    */
   readonly remote?: Readonly<Record<string, unknown>>;
   /**
@@ -282,6 +319,7 @@ export class PropertyMapper {
               zone,
               schemaProp.relationTargets,
               context.uploads,
+              context.remote?.[key],
             );
       if (converted) properties[key] = converted;
       else skipped.push(key);
@@ -304,6 +342,15 @@ export class PropertyMapper {
     }
 
     return { properties, skipped };
+  }
+
+  /** 속성 id(오류 문구가 부르는 이름)나 이름 → 속성 이름. 스키마에 없으면 null. */
+  nameOf(idOrName: string): string | null {
+    if (this.schema.has(idOrName)) return idOrName;
+    // id 는 스키마에 퍼센트 인코딩으로 온다(`st%3F`) — 오류 문구가 어느 꼴로 적든 찾는다.
+    const plain = decoded(idOrName);
+    for (const [name, prop] of this.schema) if (decoded(prop.id) === plain) return name;
+    return null;
   }
 
   /** Notion 이 값을 정하는 속성(수식 · 롤업 · ID · 생성일 …)이 스키마에 있는가 — 버튼은 값이 없다. */
@@ -539,6 +586,7 @@ export class PropertyMapper {
     zone: string,
     relationTargets?: readonly string[],
     uploads?: ReadonlyMap<string, UploadedFile>,
+    remote?: unknown,
   ): NotionPropertyValue | null {
     switch (type) {
       case "rich_text":
@@ -617,10 +665,18 @@ export class PropertyMapper {
       case "people": {
         // pull 은 사람을 이름으로 적는다 — 이름은 사용자 목록으로 id 를 찾는다. 하나라도 못 찾으면
         // 보내지 않는다: 목록이 통째로 바뀌므로 못 찾은 사람이 Notion 에서 지워진다(관계와 같은 이유).
+        // Notion 에 이미 있는 사람은 그 id 를 그대로 다시 보낸다 — 손님과 그룹은 사용자 목록에 없어 이름으로 찾지 못하고,
+        // 그룹을 사용자로 보내면 거절된다(2026-12-10 부터 사람 속성에 권한 그룹이 든다).
         const users = (Array.isArray(value) ? value : [value]).map(String);
-        const ids = users.map((user) => (isNotionId(user) ? user : this.peopleResolver(user)));
-        if (ids.length === 0 || ids.some((id) => id === null)) return null;
-        return { people: ids.map((id) => ({ object: "user" as const, id: id! })) };
+        const present = remotePeopleOf(remote);
+        const people = users.map((user): PersonRequest | null => {
+          const kept = present.get(user)?.shift();
+          if (kept) return kept;
+          const id = isNotionId(user) ? user : this.peopleResolver(user);
+          return id === null ? null : { object: "user", id };
+        });
+        if (people.length === 0 || people.some((person) => person === null)) return null;
+        return { people: people as PersonRequest[] };
       }
 
       case "files": {
@@ -743,9 +799,7 @@ export class PropertyMapper {
       }
       case "people": {
         // 이름이 없으면 이메일 — 2026-12-01 부터 이름 없는 사람은 `name: null` 이다(그 전에는 이메일을 실었다).
-        return asArray<{ name?: string | null; id: string; person?: { email?: string } }>(
-          prop.people,
-        ).map((p) => p.name || p.person?.email || p.id);
+        return asArray<PersonResponse>(prop.people).map(personLabel);
       }
       case "files": {
         const files = asArray<{
