@@ -5,7 +5,13 @@ import type { RowPropertyChanges } from "../types/sync.js";
 import { plainFrontmatterValue, sameFrontmatterValue } from "../utils/frontmatter.js";
 import { isNotionId } from "../utils/id.js";
 import { isNotionHostedFileUrl } from "../utils/notion-file-url.js";
-import { isWallTime, systemTimeZone, toWallTime, toZonedIso } from "../utils/zoned-time.js";
+import {
+  isCalendarDate,
+  isWallTime,
+  systemTimeZone,
+  toWallTime,
+  toZonedIso,
+} from "../utils/zoned-time.js";
 
 type NotionPropertySchema = {
   id: string;
@@ -34,7 +40,16 @@ const WIKILINK_REGEX = /^\[\[(.+?)(?:\|.+?)?\]\]$/;
 
 /** frontmatter 값이 날짜(시각)인가 — 날짜 속성에 보낼 수 있는 꼴. */
 export function isFrontmatterDate(value: unknown): boolean {
-  return DATE_REGEX.test(String(plainFrontmatterValue(value)));
+  return dateLiteral(value) !== null;
+}
+
+/** 날짜와 시각을 공백으로 이은 꼴 — Obsidian 1.16 은 `2026-08-20 21:41` 도 날짜시각으로 본다. */
+const SPACED_DATETIME_REGEX = /^(\d{4}-\d{2}-\d{2}) (?=\d{2}:\d{2})/;
+
+/** 날짜 값의 글자 — 공백으로 이은 시각은 `T` 로 잇는다. 날짜 꼴이 아니거나 달력에 없는 날이면 null. */
+function dateLiteral(value: unknown): string | null {
+  const text = String(plainFrontmatterValue(value)).replace(SPACED_DATETIME_REGEX, "$1T");
+  return DATE_REGEX.test(text) && isCalendarDate(text) ? text : null;
 }
 
 /**
@@ -957,7 +972,7 @@ function dateValue(date: unknown, zone: string): string | { start: string; end: 
  */
 function localDateForm(value: unknown, zone: string): unknown {
   const plain = plainFrontmatterValue(value);
-  return typeof plain === "string" ? toWallTime(plain, zone) : plain;
+  return typeof plain === "string" ? toWallTime(dateLiteral(plain) ?? plain, zone) : plain;
 }
 
 /**
@@ -991,8 +1006,8 @@ function momentForm(value: unknown, zone: string): unknown {
  * 날짜 속성에 보낼 글자 — 오프셋 없는 시각에는 시간대의 오프셋을 붙인다. 날짜로 읽을 수 없으면 null.
  */
 function dateText(value: unknown, zone: string): string | null {
-  const text = String(plainFrontmatterValue(value));
-  if (!DATE_REGEX.test(text)) return null;
+  const text = dateLiteral(value);
+  if (text === null) return null;
   return isWallTime(text) ? toZonedIso(text, zone) : text;
 }
 
