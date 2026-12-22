@@ -333,6 +333,7 @@ cannot be matched and are downloaded again (ADR-049).
 | Images                                                        |         ✅          |  ✅ Download  |
 | File attachments (xlsx, pdf, csv, etc.)                       |        ✅ ¹         |  ✅ Download  |
 | Cover images + icons (frontmatter `icon` · `cover`)           |         ✅          |  ✅ Download  |
+| Archived pages (frontmatter `notion-archived: true`)³         |         ✅          |      ✅       |
 | Notion-only blocks (bookmark, embed, etc.)                    |         ✅          | ✅ Preserved  |
 | Notion HTML blocks ↔ `.html` attachments                      |         ✅          |  ✅ Download  |
 | Notion-only blocks (button, form, synced block)               |        API ²        | 📌 Preserved  |
@@ -347,6 +348,9 @@ after a database row (to the row's page) and for files at the vault root (to the
 the download folder (`paths.attachments`), files directly in a database folder or at the root of a database-mode vault (listed
 on push) — a Notion database has no body — and formats Notion refuses (`.ipynb`, …). With `sync.deleteSync`, deleting a folder file on either side deletes it on the other.
 ² The Notion API cannot create these blocks (see [Known Limitations](#known-limitations)).
+
+³ Archiving is being rolled out by Notion and is not available in every workspace. Where it is missing, the push warns and
+sends everything else. Archived pages are never treated as deleted.
 
 ## Configuration
 
