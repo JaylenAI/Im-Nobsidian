@@ -31,6 +31,7 @@ import { BlockSpacer } from "./post-processors/block-spacer.js";
 import { CommentRestorer } from "./post-processors/comment-restorer.js";
 import { LocalFormRestorer } from "./post-processors/local-form-restorer.js";
 import { HeadingMarkerPlacer } from "./post-processors/heading-marker-placer.js";
+import { ItemMediaJoiner } from "./post-processors/item-media-joiner.js";
 import { FinalNewline } from "./post-processors/final-newline.js";
 import { sentForm } from "./sent-form.js";
 
@@ -72,6 +73,7 @@ export function createDefaultPipeline(options?: PipelineOptions): ConversionPipe
   pipeline.registerPostProcessor(new FrontmatterGenerator());
   pipeline.registerPostProcessor(new BlockSpacer());
   pipeline.registerPostProcessor(new CommentRestorer());
+  pipeline.registerPostProcessor(new ItemMediaJoiner());
   pipeline.registerPostProcessor(new FinalNewline());
   pipeline.registerPostProcessor(
     new LocalFormRestorer((note, context, children) => sentForm(pipeline, note, context, children)),
