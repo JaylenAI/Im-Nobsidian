@@ -1,5 +1,5 @@
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
-import { mapOutsideCodeFences } from "../../utils/md-regions.js";
+import { mapOutsideCode } from "../../utils/md-regions.js";
 import { LookbehindRegExp, notAfter } from "../../utils/lookbehind.js";
 
 const FOOTNOTE_TOKEN_REGEX = new LookbehindRegExp(/\[\^([^\]\s]+)\]/g, undefined, notAfter(/\\/));
@@ -20,7 +20,7 @@ export class FootnoteGuard implements Processor {
       return { content: input.content, metadata: input.metadata };
     }
 
-    const content = mapOutsideCodeFences(input.content, (segment) =>
+    const content = mapOutsideCode(input.content, (segment) =>
       segment.replace(FOOTNOTE_TOKEN_REGEX, "\\[^$1]"),
     );
 

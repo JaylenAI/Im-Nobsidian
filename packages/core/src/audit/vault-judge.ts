@@ -6,6 +6,8 @@
  *
  * 파일 읽기는 부르는 쪽이 한다(`scripts/judge-vaults.mjs`) — 여기는 견주기만 한다(모바일 번들에도 Node 를 끌어들이지 않는다).
  */
+import { mapOutsideCode } from "../utils/md-regions.js";
+import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
 import { withoutMeetingNotes } from "../converter/meeting-notes.js";
 
 /** API 한계 하나 — 원래 볼트의 글(`original`)과 새 볼트의 글(`fresh`)의 차이를 이 한계가 설명하는가. */
@@ -32,7 +34,30 @@ export const VAULT_API_LIMITS: readonly VaultApiLimit[] = [
     reason: "DB 속성 차례는 API 가 주지 않는다 — `.base` 의 줄 차례만 다를 수 있다",
     explains: (original, fresh, path) => path.endsWith(".base") && sameLines(original, fresh),
   },
+  {
+    id: "emphasis-mark",
+    reason:
+      "강조의 표기는 Notion 에 남지 않는다 — `_글_` 은 `*글*` 로, `__글__` 은 `**글**` 로 돌아온다",
+    explains: (original, fresh) => starEmphasis(original) === fresh,
+  },
 ];
+
+/** 밑줄로 적은 강조를 별표로 — 코드 밖만. Notion 이 돌려주는 표기다(2026-12-22 실측). */
+function starEmphasis(note: string): string {
+  return mapOutsideCode(note, (text) =>
+    text.replace(UNDERSCORE_EMPHASIS_RE, (_m, bar: string, body: string) => {
+      const stars = "*".repeat(bar.length);
+      return `${stars}${body}${stars}`;
+    }),
+  );
+}
+
+/** 낱말 속 밑줄(`a_b_c`) · escape 한 밑줄은 강조가 아니다. */
+const UNDERSCORE_EMPHASIS_RE = new LookbehindRegExp(
+  /(_{1,3})(?=[^\s_])([^_\n]*[^\s_\\])\1(?![\p{L}\p{N}_])/gu,
+  undefined,
+  notAfter(/[\p{L}\p{N}_\\]/u),
+);
 
 function sameLines(a: string, b: string): boolean {
   const sorted = (s: string) => s.split("\n").sort().join("\n");

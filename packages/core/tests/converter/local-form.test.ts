@@ -552,6 +552,15 @@ describe("pull — Obsidian 이 Notion 과 다르게 읽는 로컬 표기는 남
 describe("pull — Obsidian 에서 깨져 보이는 로컬 표기는 남기지 않는다 (2026-10-21 실볼트 사본)", () => {
   // 옛 pull 이 남긴 글은 push 가 받은 글과 같은 꼴로 보낸다 — 그래서 고친 변환기로 다시 그려도(`--rerender`)
   // 로컬 글이 남았다. 실볼트 사본의 임베드 5노트 · 탭 6노트.
+  it("더한 블록 수가 볼트의 블록 수와 우연히 맞아도 고치지 않은 목록의 빈 줄 · 표기를 지킨다", () => {
+    const note = "머리\n\n1. 하나\n\n- [ ] 둘\n\n- __셋__\n\n- __넷__\n\n> [!note]- 끝\n> 본문\n";
+    const received = pull(
+      '머리\n새 문단\n---\n끝 문단\n1. 하나\n- [ ] 둘\n- **셋**\n- **넷**\n<callout icon="📝">\n\t끝\n\t본문\n</callout>',
+      note,
+    );
+    expect(received).toBe(note.replace("머리\n", "머리\n\n새 문단\n\n---\n\n끝 문단\n"));
+  });
+
   it("캡션 있는 임베드를 원시 태그로 받아 둔 노트 — 받은 링크로, 다른 로컬 표기는 그대로", () => {
     const exported = '> [!tip] 팁\n<embed src="https://example.com/v">발표 영상</embed>';
     const local = '> [!tip]- 팁\n\n<embed src="https://example.com/v">발표 영상</embed>\n';

@@ -1,13 +1,11 @@
 import type { Processor, ProcessorInput, ProcessorOutput } from "../../types/convert.js";
 import { MARKER_BRAND_RE, compactMarker } from "../../constants/markers.js";
 import { replaceOutsideCode } from "../container-indent.js";
-import { LookbehindRegExp, notAfter } from "../../utils/lookbehind.js";
+import { mathRanges } from "../literal-escapes.js";
+import { HIGHLIGHT_REGEX } from "../literal-marks.js";
 
 /** `<u>밑줄</u>` (Obsidian·HTML 관용) — push 시 underline 마커로 승격. */
 const UNDERLINE_REGEX = /<u>([\s\S]*?)<\/u>/g;
-
-/** `==하이라이트==` — 같은 줄 내, `===`(3연속)와 구분. */
-const HIGHLIGHT_REGEX = new LookbehindRegExp(/==([^=\n]+?)==(?!=)/g, undefined, notAfter(/=/));
 
 /**
  * `<mark>형광</mark>` — HTML 의 형광이다. Highlightr 플러그인은 `<mark style="…">` 로 적는다. `==` 와 같이
@@ -87,7 +85,7 @@ export class InlineAnnotationPreserver implements Processor {
     // <mark> 도 같다 — 그대로 보내면 Notion 이 태그를 글자로 적는다(F-06, 2026-10-04 실측).
     const highlight = (_m: string, text: string) =>
       `${compactMarker("color:yellow_bg")}${text}%%/color%%`;
-    content = replaceOutsideCode(content, HIGHLIGHT_REGEX, highlight);
+    content = replaceOutsideCode(content, HIGHLIGHT_REGEX, highlight, mathRanges(content));
     content = replaceOutsideCode(content, MARK_REGEX, highlight);
 
     return { content, metadata: input.metadata };

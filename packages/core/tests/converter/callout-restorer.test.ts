@@ -21,20 +21,12 @@ describe("CalloutRestorer", () => {
     expect(result.content).toContain("[!tip]-");
   });
 
-  it("이모지 기반 callout 복원 (note)", () => {
-    const input = "> \u{1F4DD} **note**\n> Some note content";
-
-    const result = restorer.process({ content: input, metadata: meta });
-
-    expect(result.content).toContain("[!note]");
-  });
-
-  it("이모지 기반 callout 커스텀 타이틀", () => {
-    const input = "> \u{26A0}\u{FE0F} **Custom Warning Title**";
-
-    const result = restorer.process({ content: input, metadata: meta });
-
-    expect(result.content).toContain("[!warning] Custom Warning Title");
+  it.each([
+    "> \u{26A0}\u{FE0F} **가 나** 다\n> **라**",
+    "> \u{1F4DD} **note**\n> 글",
+    "> \u{1F4CC} **요약**",
+  ])("이모지로 시작하는 인용은 인용이다 — %j", (input) => {
+    expect(restorer.process({ content: input, metadata: meta }).content).toBe(input);
   });
 
   it("callout 없는 콘텐츠는 그대로", () => {
@@ -43,20 +35,5 @@ describe("CalloutRestorer", () => {
     const result = restorer.process({ content: input, metadata: meta });
 
     expect(result.content).toBe(input);
-  });
-
-  it("여러 종류 이모지 복원", () => {
-    const emojis = [
-      ["\u{2705}", "success"],
-      ["\u{274C}", "failure"],
-      ["\u{1F525}", "danger"],
-      ["\u{1F41B}", "bug"],
-    ] as const;
-
-    for (const [emoji, type] of emojis) {
-      const input = `> ${emoji} **${type}**`;
-      const result = restorer.process({ content: input, metadata: meta });
-      expect(result.content).toContain(`[!${type}]`);
-    }
   });
 });

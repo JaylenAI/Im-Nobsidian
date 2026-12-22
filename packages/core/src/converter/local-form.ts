@@ -234,8 +234,8 @@ function sameLines(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /**
- * 다른 줄 묶음을 조각으로 — 고친 줄로 볼 만큼 비슷한 줄끼리 짝짓고({@link alignNoteLines}), 그 사이는 앞에서부터
- * 한 줄씩 짝짓는다. 남는 줄은 한쪽만의 조각이다 — 콜아웃 속 문단 경계(`>`)처럼 로컬에만 있는 줄도 Notion 에서
+ * 두 줄 묶음을 조각으로 — 고친 줄로 볼 만큼 비슷한 줄끼리 짝짓고({@link alignNoteLines}), 그 사이는 글 줄 수가 같으면
+ * 글 줄끼리(그 앞의 빈 줄과 함께), 다르면 앞에서부터 한 줄씩 짝짓는다. 남는 줄은 한쪽만의 조각이다 — 콜아웃 속 문단 경계(`>`)처럼 로컬에만 있는 줄도 Notion 에서
  * 고친 이웃 줄과 따로 넣어 본다. 다만 로컬에만 남는 줄이 여럿이면 한 조각으로 묶는다 — Notion 에서 함께 지운
  * 줄(문단과 그 앞 빈 줄)을 따로 넣어 보면 보낼 꼴을 바꾸지 않는 빈 줄만 되살아나 빈 줄이 는다.
  *
@@ -252,6 +252,20 @@ function pieces(
   let j = 0;
   const zip = (to: number) => {
     const theirs = pulled.slice(j, to);
+    const own = filledSegments(pending);
+    const received = filledSegments(theirs);
+    if (own.length > 0 && own.length === received.length) {
+      let at = j;
+      received.forEach((segment, k) => {
+        const kept = segment.slice(0, -1).filter((_, b) => separates(at + b));
+        const chosen = own[k]!.length > 1 ? own[k]! : [...kept, ...own[k]!];
+        out.push([chosen, segment]);
+        at += segment.length;
+      });
+      pending = pending.slice(own.flat().length);
+      j = at;
+      return zip(to);
+    }
     const paired = Math.min(pending.length, theirs.length);
     for (let k = 0; k < paired; k++) out.push([[pending[k]!], [theirs[k]!]]);
     if (pending.length > paired) out.push([pending.slice(paired), []]);
@@ -275,6 +289,19 @@ function pieces(
   return out;
 }
 
+/** 글 줄마다 그 앞의 빈 줄까지 한 조각 — 마지막 글 줄 뒤의 빈 줄은 뺀다. */
+function filledSegments(lines: readonly string[]): string[][] {
+  const segments: string[][] = [];
+  let segment: string[] = [];
+  for (const line of lines) {
+    segment.push(line);
+    if (BLANK_LINE_RE.test(line)) continue;
+    segments.push(segment);
+    segment = [];
+  }
+  return segments;
+}
+
 /**
  * 받은 글에만 있는 빈 줄 가운데 지우면 안 되는 것 — 앞뒤 글이 로컬 노트에서 붙어 있던 두 줄이 아니면 남긴다.
  *
@@ -294,6 +321,17 @@ function separatingBlanks(local: readonly string[], pulled: readonly string[]): 
     const after = from.get(filled[next] ?? -1);
     return before === undefined || after !== before + 1;
   });
+}
+
+/** 이웃한 블록 줄 조각(번호가 2 씩 는다)을 처음과 끝으로 묶는다. */
+function adjacentPairs(parts: readonly number[]): Array<[from: number, to: number]> {
+  const runs: Array<[number, number]> = [];
+  for (const k of [...parts].sort((a, b) => a - b)) {
+    const last = runs[runs.length - 1];
+    if (last && last[1] + 2 === k) last[1] = k;
+    else runs.push([k, k]);
+  }
+  return runs;
 }
 
 /** 넣어 볼 줄 — 맞으면 남기고 true, 아니면 되돌리고 false. */
@@ -385,13 +423,6 @@ class Trial {
     const own = parts(local);
     const theirs = parts(pulled);
     const chosen = theirs.map((lines) => [...lines]);
-    const putPart = (k: number, lines: readonly string[]): boolean => {
-      const saved = chosen[k]!;
-      chosen[k] = [...lines];
-      if (put(chosen.flat())) return true;
-      chosen[k] = saved;
-      return false;
-    };
     const differs = own.flatMap((lines, k) => (sameLines(lines, theirs[k]!) ? [] : [k]));
     const failed = this.bisect(
       differs,
@@ -400,9 +431,18 @@ class Trial {
       },
       () => put(chosen.flat()),
     );
-    for (const k of failed) {
-      if (k % 2 === 0 || this.budget <= 0) continue;
-      this.refineLines(own[k]!, theirs[k]!, (lines) => putPart(k, lines));
+    // 잇단 블록이 함께 안 되면 짝이 어긋났을 수 있다 — Notion 에서 더한 블록과 볼트의 블록이 짝지어지면 고치지 않은
+    // 블록까지 받은 글로 남는다. 묶어서 줄끼리 다시 맞춘다.
+    for (const [from, to] of adjacentPairs(failed.filter((k) => k % 2 === 1))) {
+      if (this.budget <= 0) break;
+      const received = chosen.slice(from, to + 1);
+      this.refineLines(own.slice(from, to + 1).flat(), received.flat(), (lines) => {
+        const saved = chosen.slice(from, to + 1);
+        chosen.splice(from, saved.length, [...lines], ...saved.slice(1).map(() => []));
+        if (put(chosen.flat())) return true;
+        chosen.splice(from, saved.length, ...saved);
+        return false;
+      });
     }
     return chosen.flat();
   }
@@ -446,7 +486,7 @@ class Trial {
   }
 
   /**
-   * 줄 단위로 — 다른 줄 묶음을 조각({@link pieces})으로 갈라 로컬 줄을 넣어 본다. 콜아웃 머리줄의 접힘과
+   * 줄 단위로 — 조각({@link pieces})으로 갈라 로컬 줄을 넣어 본다. 콜아웃 머리줄의 접힘과
    * Notion 에서 고친 본문 줄이 이어져 있어도 머리줄은 되살린다. 묶음 전체는 부르는 쪽이 봤다.
    */
   private refineLines(local: readonly string[], pulled: readonly string[], put: Put): string[] {
@@ -457,20 +497,12 @@ class Trial {
       readonly pulled: readonly string[];
     }> = [];
     const separates = separatingBlanks(local, pulled);
-    forEachRun(
-      local,
-      pulled,
-      (_i, j) => chosen.push([pulled[j]!]),
-      (i, nextI, j, nextJ) => {
-        const run = pieces(local.slice(i, nextI), pulled.slice(j, nextJ), (k) => separates[j + k]!);
-        for (const [own, theirs] of run) {
-          chosen.push([...theirs]);
-          if (!sameLines(own, theirs)) {
-            spots.push({ index: chosen.length - 1, local: own, pulled: theirs });
-          }
-        }
-      },
-    );
+    for (const [own, theirs] of pieces(local, pulled, (j) => separates[j]!)) {
+      chosen.push([...theirs]);
+      if (!sameLines(own, theirs)) {
+        spots.push({ index: chosen.length - 1, local: own, pulled: theirs });
+      }
+    }
     this.bisect(
       spots,
       (group, useLocal) => {

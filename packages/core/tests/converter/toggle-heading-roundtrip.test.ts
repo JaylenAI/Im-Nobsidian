@@ -103,19 +103,20 @@ describe("토글 헤딩 왕복", () => {
     expect(restoreToggleHeadings(pulled)).toBe(raw);
   });
 
-  it("끝 마커가 없는 구버전 문서는 다음 동급 이상 제목까지로 폴백한다", () => {
-    const legacy = [
-      `### 레거시 ${TOGGLE_HEADING_START}`,
-      `자식 문단`,
-      `## 상위 제목`,
-      `토글 밖 문단`,
-    ].join("\n");
+  it("끝 마커가 없으면 자식 없는 토글 헤딩이다 — 뒤 문단을 삼키지 않는다", () => {
+    const pulled = `### 빈 토글 ${TOGGLE_HEADING_START}\n뒤 문단`;
+    expect(convertToggleHeadings(`### 빈 토글 {toggle="true"}\n뒤 문단`)).toBe(pulled);
+    expect(restoreToggleHeadings(pulled)).toBe(`### 빈 토글 {toggle="true"}\n뒤 문단`);
+  });
 
-    const restored = restoreToggleHeadings(legacy);
-    expect(restored).toContain('### 레거시 {toggle="true"}');
-    expect(restored).toContain(`\n${T}자식 문단`);
-    expect(restored).toContain("\n## 상위 제목");
-    expect(restored).toContain("\n토글 밖 문단");
+  it("토글 헤딩 안의 빈 토글 헤딩 — 바깥의 자식이 그대로 남는다", () => {
+    const nfm = [
+      `## 바깥 {toggle="true"}`,
+      `${T}### 안 {toggle="true"}`,
+      `${T}안의 문단`,
+      `밖의 문단`,
+    ].join("\n");
+    expect(restoreToggleHeadings(convertToggleHeadings(nfm))).toBe(nfm);
   });
 
   it("짝 없는 끝 마커는 Notion 으로 새지 않는다", () => {

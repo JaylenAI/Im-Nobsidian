@@ -1,5 +1,6 @@
 import {
   receiveLiteralBackslashes,
+  receiveLiteralChars,
   receiveLoneBackticks,
   sendLiteralBackslashes,
   sendWikilinkText,
@@ -59,6 +60,8 @@ import { sanitizeFileName } from "../utils/sanitize.js";
 import { formatWikilink } from "../utils/wikilink-title.js";
 import { markersToMentions, mentionsToMarkers } from "./mention.js";
 import { nfmTablesToPipeTables, pipeTablesToNfmTables } from "./table.js";
+import { receiveLiteralMarks } from "./literal-marks.js";
+import { maskCode, unmaskCode } from "./code-mask.js";
 import { breaksToEmptyBlocks, emptyBlocksToBreaks } from "./empty-block.js";
 import { separateLazyContinuations } from "./lazy-continuation.js";
 import { CALLOUT_HEAD_LINE_RE, TOGGLE_HEAD_SOURCE, pushContainerKind } from "./container-head.js";
@@ -120,6 +123,9 @@ export function notionEnhancedToObsidian(
   // 코드 속 ``` 줄이 있는 코드의 범위를 맨 먼저 정한다 — 경계 펜스의 탭 들여쓰기가 남아 있어야
   // 코드 줄과 가를 수 있다. 넓힌 펜스는 아래 변환이 모두 CommonMark 대로 읽는다(S-22).
   result = widenNestedCodeFences(result, options?.codeTexts);
+  // 빈 수식의 `` 두 쌍이 코드 하나로 읽히지 않게, 코드를 가리기 전에.
+  result = maskCode(emptyMathToText(result));
+  result = receiveLiteralMarks(result);
   // 토글 헤딩이 그다음 — 자식을 열 0 으로 내려야 아래 컨테이너 변환이 들여쓰기를
   // 재적용하지 않는다. NFM raw 형태에만 의존하므로 어떤 변환보다 앞서도 안전하다.
   result = convertToggleHeadings(result);
@@ -163,7 +169,7 @@ export function notionEnhancedToObsidian(
   // 경계를 판정한다. 먼저 누르면 그 판정이 어긋난다(callout-indent 주석 참조).
   result = clampCalloutIndent(result);
 
-  return result;
+  return unmaskCode(result);
 }
 
 /**
@@ -196,7 +202,7 @@ function unescapeBrackets(content: string): string {
 
 export function obsidianToNotionEnhanced(obsidian: string): string {
   // 제목 아래로 내린 마커를 맨 먼저 제목 줄로 — 아래 변환은 제목 줄 끝의 마커만 안다.
-  let result = liftHeadingMarkers(stripLargeFileLinks(obsidian));
+  let result = liftHeadingMarkers(stripLargeFileLinks(maskCode(obsidian)));
   // 회의록 콜아웃은 여는 태그로 — 안의 글은 API 로 쓸 수 없어 보내지 않는다(P29).
   result = calloutsToMeetingNotes(result);
 
@@ -238,7 +244,7 @@ export function obsidianToNotionEnhanced(obsidian: string): string {
   // 글 `\` 는 맨 끝 — 위 변환이 만든 escape 쌍을 escape 로 알아보게.
   result = sendLiteralBackslashes(result);
 
-  return result;
+  return unmaskCode(result);
 }
 
 /**
@@ -1109,16 +1115,19 @@ function convertNotionMath(content: string): string {
   const result = content.replace(NOTION_BLOCK_MATH_RE, (_match, eq: string) => {
     return `$$\n${eq.trim()}\n$$`;
   });
-  const literal = mapOutsideCodeFences(result, (segment) =>
-    segment.replace(NOTION_EMPTY_MATH_RE, () => "\\$\\$"),
-  );
   return unescapeSafeLiteralDollars(
-    literal.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${eq}$`),
+    result.replace(NOTION_INLINE_MATH_RE, (_match, eq: string) => `$${eq}$`),
+  );
+}
+
+function emptyMathToText(content: string): string {
+  return mapOutsideCodeFences(content, (segment) =>
+    segment.replace(NOTION_EMPTY_MATH_RE, () => "\\$\\$"),
   );
 }
 
 function unescapeNotionChars(content: string): string {
-  return content.replace(/\\~/g, "~").replace(/\\\^/g, "^");
+  return receiveLiteralChars(content, "~^");
 }
 
 // ─── Push 방향: 보존 마커 → Enhanced MD 복원 ───
@@ -1409,7 +1418,12 @@ function reassembleColumns(content: string): string {
   return result;
 }
 
+/** 표 줄의 `\\|` 를 잠시 바꿔 두는 글자 — 노트에 없는 사용자 영역 글자다. */
+const TABLE_PIPE = "\uE001";
+
+/** 표 밖의 글 `\\|` 를 `|` 로 — 표 안의 `\\|` 는 칸의 글자라 둔다. */
 function unescapePipes(content: string): string {
+  if (!content.includes("\\|")) return content;
   const lines = content.split("\n");
   const result: string[] = [];
   let inTable = false;
@@ -1419,16 +1433,11 @@ function unescapePipes(content: string): string {
     // (`> | a | b |`)가 표로 인식되지 않고, 그 순간 셀 안 이스케이프가 풀려 파이프가
     // 열 경계로 되살아나 표가 깨진다(CONTAINER_PREFIX_SOURCE 주석 참조).
     const trimmed = splitContainerPrefix(line).body.trim();
-    if (/^\|.*\|$/.test(trimmed) || /^\|[\s-|]+\|$/.test(trimmed)) {
-      inTable = true;
-      result.push(line);
-      continue;
-    }
-    if (!trimmed.startsWith("|")) inTable = false;
-    result.push(inTable ? line : line.replace(/\\\|/g, "|"));
+    if (trimmed.startsWith("|")) inTable ||= trimmed.endsWith("|");
+    else inTable = false;
+    result.push(inTable ? line.replace(/\\\|/g, TABLE_PIPE) : line);
   }
-
-  return result.join("\n");
+  return receiveLiteralChars(result.join("\n"), "|").replaceAll(TABLE_PIPE, "\\|");
 }
 
 /** 콜아웃 · 토글 바로 뒤의 인용을 가르는 자리 — 변환이 끝나면 빈 줄이 된다. */
