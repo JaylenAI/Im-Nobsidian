@@ -19,6 +19,7 @@
  * 블록 API 가 주지 않아 옮기지 못하는 것: 표의 열 너비(`<colgroup>`) · 행 색, 날짜 멘션의 지역 시간대 이름
  * (오프셋에서 다시 짓는다), 탭의 제목.
  */
+import { restoreSpelledLinks } from "./markdown-links.js";
 import { codeLineSpan } from "./inline-forms.js";
 import { compactNotionId } from "../utils/id.js";
 import { blockDateAttrs } from "./mention.js";
@@ -283,7 +284,7 @@ export function richTextToNfm(items: readonly RichTextItem[] | undefined): strin
     }
   }
   flush();
-  return out;
+  return out.includes("\\](") ? restoreSpelledLinks(out) : out;
 }
 
 /** 멘션 · 인라인 수식의 NFM. 내보내지 않는 것(봇)은 "". */

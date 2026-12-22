@@ -58,6 +58,14 @@ function signedUrl(fileId: string, name: string): string {
   );
 }
 
+/** 볼트에 `notes/t-img.png` 하나만 있다. */
+function onlyBesideNote() {
+  return vi.fn(async (path: string) => {
+    if (path !== "notes/t-img.png") throw new Error(`ENOENT ${path}`);
+    return Buffer.from("fake-bytes");
+  });
+}
+
 /** Notion 블록 트리를 부모 id → 자식 배열로 흉내 낸다. */
 function createTreeClient(tree: Record<string, unknown[]>): {
   client: NotionClient;
@@ -494,7 +502,14 @@ describe("ImageHandler.materializeLocalMedia — 올린 파일의 id 를 적어 
   it("임베드 대상 · 올린 볼트 파일과 함께 적는다", async () => {
     const db = createMetaDb();
     const { client, getFileBlockUrl } = createTreeClient({ "page-1": [quote("blk-ph", SIZED)] });
-    const handler = new ImageHandler(createMockVaultFs(), "attachments", client, undefined, {}, db);
+    const handler = new ImageHandler(
+      createMockVaultFs({ readBinary: onlyBesideNote() }),
+      "attachments",
+      client,
+      undefined,
+      {},
+      db,
+    );
 
     await handler.materializeLocalMedia("page-1", `> ${SIZED}\n`, "notes/노트.md");
 
@@ -583,6 +598,7 @@ describe("ImageHandler.materializeLocalMedia — 올린 파일의 id 를 적어 
     const { client } = createTreeClient({ "page-1": [quote("blk-ph", SIZED)] });
     const fs = createMockVaultFs({
       exists: vi.fn(async (p: string) => p === "notes/t-img.png"),
+      readBinary: onlyBesideNote(),
     });
     const handler = new ImageHandler(fs, "attachments", client, undefined, {}, db);
 

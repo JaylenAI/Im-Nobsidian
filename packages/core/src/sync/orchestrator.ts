@@ -228,6 +228,7 @@ export class SyncOrchestrator {
         downloadTimeoutMs: config.advanced.mediaDownloadTimeoutMs,
       },
       stateDb,
+      outside?.folder,
     );
     this.fileHandler = new FileHandler(
       vaultFs,

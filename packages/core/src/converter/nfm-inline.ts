@@ -22,6 +22,7 @@
 import { markdownToRichText } from "@tryfabric/martian";
 import type { ApiColor } from "@notionhq/client";
 import { RICH_TEXT_CONTENT_MAX } from "../constants/notion-limits.js";
+import { blockApiTakesUrl } from "./markdown-links.js";
 import { isNotionId, normalizeNotionId, notionIdOfUrl } from "../utils/id.js";
 import { mathCloseAt } from "./literal-dollar.js";
 import { nfmAttrValue, parseNfmAttrs, type NfmAttrs } from "./nfm-attrs.js";
@@ -118,7 +119,7 @@ export function nfmInlineToRichText(line: string): NfmRichText[] {
   const body = text.slice(0, text.length - trailing.length);
   const tokens: Token[] = [];
   const source = escapeLeadingBlockSyntax(substitute(body, tokens));
-  const items = source === "" ? [] : resolve(parseMarkdown(source), tokens);
+  const items = source === "" ? [] : spellRejectedLinks(resolve(parseMarkdown(source), tokens));
   if (trailing !== "") items.push(textItem(trailing, plainAnnotations()));
   return mergeAndSplit(items);
 }
@@ -500,6 +501,32 @@ function resolve(items: readonly MartianText[], tokens: readonly Token[]): NfmRi
       }
     }
   }
+  return out;
+}
+
+/** 블록 API 가 거절하는 주소의 링크를 글자 `[글](주소)` 로 — 하나라도 있으면 노트 전체가 올라가지 않는다(ADR-076). */
+function spellRejectedLinks(items: readonly NfmRichText[]): NfmRichText[] {
+  const out: NfmRichText[] = [];
+  let open: string | null = null;
+  const close = (): void => {
+    if (open !== null) out.push(textItem(`](${open})`, plainAnnotations()));
+    open = null;
+  };
+  for (const item of items) {
+    const url = item.type === "text" ? item.text.link?.url : undefined;
+    if (item.type !== "text" || url === undefined || blockApiTakesUrl(url)) {
+      close();
+      out.push(item);
+      continue;
+    }
+    if (open !== url) {
+      close();
+      out.push(textItem("[", plainAnnotations()));
+      open = url;
+    }
+    out.push(textItem(item.text.content, item.annotations));
+  }
+  close();
   return out;
 }
 

@@ -25,6 +25,7 @@
 
 import { formatWikilink, wikilinkTitleFromPath } from "../utils/wikilink-title.js";
 import { anchorTargetOfDisplay } from "./anchor-links.js";
+import { formattedNoteLink } from "./markdown-links.js";
 import { MARKER_LABEL_CAPTURE } from "./marker-url.js";
 
 /** notion page id → 볼트 파일 경로. 미추적이면 null. */
@@ -116,7 +117,10 @@ function pendingBlockLinkPattern(label: string, escape: (text: string) => string
 /** 경로로 적은 링크에 별칭이 없으면 노트 이름을 별칭으로 — 화면에 경로가 보이지 않게. */
 function noteLink(target: string, path: string, label: string | undefined): string {
   const name = wikilinkTitleFromPath(path);
-  return formatWikilink(target, label === undefined && target !== name ? name : label);
+  return (
+    formattedNoteLink(target, label) ??
+    formatWikilink(target, label === undefined && target !== name ? name : label)
+  );
 }
 
 export function resolveNotionIdWikilinks(
@@ -335,6 +339,8 @@ export function resolveNotionBlockLinks(
       // 이름만으로 다른 노트가 열리면 글자가 그 경로일 때만 글자대로 — 아니면 글자를 별칭으로 적는다.
       const byName = own || note === wikilinkTitleFromPath(path);
       const written = anchorTargetOfDisplay(text, byName ? noteForms(path, own) : [note], anchor);
+      const formatted = written ? null : formattedNoteLink(`${note}#${anchor}`, label);
+      if (formatted) return formatted;
       const link = written ? formatWikilink(written) : formatWikilink(`${note}#${anchor}`, text);
       // 표 칸에서는 별칭 구분자가 `\|` 다 — 노트 이름 · 제목 글자에는 `|` 가 없어 첫 `|` 가 구분자다.
       const line = markdown.slice(markdown.lastIndexOf("\n", offset) + 1, offset);

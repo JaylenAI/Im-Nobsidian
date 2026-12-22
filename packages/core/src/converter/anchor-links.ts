@@ -11,6 +11,7 @@
  * - 맨 위 블록에서 못 찾으면 콜아웃 · 토글 · 목록 자식 속까지 문서 순서로 찾는다. pull 은 블록을 id 로 바로 읽어
  *   깊이와 상관없다.
  */
+import { markdownNoteTargets } from "./markdown-links.js";
 import { compactNotionId, notionPageUrl } from "../utils/id.js";
 import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
 
@@ -145,7 +146,8 @@ const ANCHORED_WIKILINK_RE = new LookbehindRegExp(
 
 /** 노트의 제목 · 블록 링크의 대상(`노트#제목`) — 코드 안의 것도 든다(대상 페이지를 한 번 더 읽을 뿐이다). */
 export function anchoredWikilinkTargets(markdown: string): string[] {
-  return [...new Set([...markdown.matchAll(ANCHORED_WIKILINK_RE)].map((m) => m[1]!.trim()))].filter(
+  const wikilinks = [...markdown.matchAll(ANCHORED_WIKILINK_RE)].map((m) => m[1]!.trim());
+  return [...new Set([...wikilinks, ...markdownNoteTargets(markdown)])].filter(
     (target) => splitAnchor(target) !== null,
   );
 }

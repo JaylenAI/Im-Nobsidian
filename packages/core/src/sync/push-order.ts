@@ -1,3 +1,4 @@
+import { markdownNoteTargets } from "../converter/markdown-links.js";
 import type { LocalChange } from "../types/sync.js";
 import { linkNameKey, noteLinkPath, rankLinkTargets } from "../utils/link-target.js";
 
@@ -22,11 +23,12 @@ export interface LinkOrder<T> {
 
 const WIKILINK = /\[\[([^\]\n]+?)\]\]/g;
 
-/** 노트 본문의 `[[…]]` · `![[…]]` 가 가리키는 이름 — 별칭 · 제목 · 블록 꼬리를 뗀다. */
+/** 노트 본문의 `[[…]]` · `![[…]]` · `[글](노트.md)` 가 가리키는 이름 — 별칭 · 제목 · 블록 꼬리를 뗀다. */
 export function wikilinkTargetsIn(markdown: string): string[] {
   const out: string[] = [];
-  for (const match of markdown.matchAll(WIKILINK)) {
-    const target = match[1]!.split("|")[0]!.split("#")[0]!.trim();
+  const wikilinks = [...markdown.matchAll(WIKILINK)].map((match) => match[1]!);
+  for (const text of [...wikilinks, ...markdownNoteTargets(markdown)]) {
+    const target = text.split("|")[0]!.split("#")[0]!.trim();
     if (target !== "") out.push(target);
   }
   return out;

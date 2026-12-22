@@ -83,7 +83,7 @@ describe("nfmToBlocks — 블록 API 로 만들 수 없는 것", () => {
 
   it("볼트 주소가 아닌 미디어(로컬 파일)는 블록 API 가 거부하므로 글로 둔다", () => {
     expect(outline("![그림](attachments/a.png)")).toEqual([
-      'paragraph {} T"!" + T"그림"→attachments/a.png',
+      'paragraph {} T"![그림](attachments/a.png)"',
     ]);
   });
 

@@ -1,5 +1,6 @@
 import { ConversionPipeline } from "./pipeline.js";
 import { FrontmatterExtractor } from "./pre-processors/frontmatter.js";
+import { MarkdownEmbedNormalizer } from "./pre-processors/markdown-link.js";
 import { WikilinkResolver, type WikilinkResolverFn } from "./pre-processors/wikilink.js";
 import { CalloutTransformer } from "./pre-processors/callout.js";
 import { MathNormalizer } from "./pre-processors/math.js";
@@ -49,6 +50,7 @@ export function createDefaultPipeline(options?: PipelineOptions): ConversionPipe
   pipeline.registerPreProcessor(new ListedCodeLifter());
   pipeline.registerPreProcessor(new FootnoteGuard());
   pipeline.registerPreProcessor(new PropertiesTableInjector());
+  pipeline.registerPreProcessor(new MarkdownEmbedNormalizer());
   pipeline.registerPreProcessor(new WikilinkResolver(options?.wikilinkResolver));
   pipeline.registerPreProcessor(new CalloutTransformer());
   pipeline.registerPreProcessor(new TableAlignmentGuard());

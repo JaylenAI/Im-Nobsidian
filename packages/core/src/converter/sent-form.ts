@@ -1,3 +1,4 @@
+import type { AnchorLookup } from "./anchor-links.js";
 import type { ConversionPipeline } from "./pipeline.js";
 import type { ConversionContext } from "../types/convert.js";
 import { notionEnhancedToObsidian, obsidianToNotionEnhanced } from "./enhanced-md-converter.js";
@@ -7,6 +8,18 @@ import { restoreChildTags, type ChildTag } from "./child-tags.js";
 import { nfmV1ToV2, nfmV2ToV1 } from "./nfm-v2.js";
 import { mapOutsideMathAndCode } from "./literal-escapes.js";
 import { LookbehindRegExp, notAfter } from "../utils/lookbehind.js";
+
+/**
+ * 제목 · 블록 링크의 블록 — 견줄 때는 Notion 에서 읽지 않는다. 앵커마다 정해진 가짜 id 를 써서 `[글](노트.md#제목)` 과
+ * `[[노트#제목|글]]` 이 같은 꼴이 된다.
+ */
+const STAND_IN_ANCHORS: AnchorLookup = {
+  selfPageId: "00000000000000000000000000000000",
+  blockOf: (_pageId, anchor) =>
+    Array.from(new TextEncoder().encode(anchor), (byte) => byte.toString(16).padStart(2, "0"))
+      .join("")
+      .padStart(32, "0"),
+};
 
 /**
  * push 가 Notion 에 보낼 꼴 — 경로 · 본문 · 속성 · 미룬 코드 · 올릴 파일을 한 글로. 두 노트의 꼴이 같으면
@@ -33,6 +46,7 @@ export function sentForm(
     path,
     filePath: context.filePath,
     parentMode: context.parentMode,
+    anchors: STAND_IN_ANCHORS,
   });
   const body =
     path === "markdown-api"
