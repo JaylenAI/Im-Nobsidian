@@ -9,13 +9,16 @@
  * 두 줄 인용 하나가 됐다. 여기서 둘을 맞춘다. 콜아웃 · 토글 · 칼럼 안의 인용은 그쪽 규칙(본문의 줄마다 블록)을 따르므로
  * 건드리지 않는다.
  */
-import { mapOutsideCodeFences } from "../utils/md-regions.js";
+import { codeLineMask, LIST_MARKER_SOURCE } from "../utils/md-regions.js";
 
 /**
  * 인용 줄 안에 이어 붙여도 되는 글 — 목록 · 제목 · 표 · 펜스 · 겹인용 · 콜아웃 머리 · 태그 · 임베드(`![[…]]` · `![](…)`)로
  * 시작하거나 `%%` 주석 · 보존 마커를 품은 줄은 따로 둔다. 임베드는 미디어 블록이 되고, 마커는 제 줄에서 지워지거나 되살아난다.
+ * 빈 목록 항목은 표시 하나로 끝난다(`-`).
  */
-const JOINABLE_TEXT_RE = /^(?![-*+] |\d+[.)] |#|\||```|~~~|\$\$|>|\[!|<|!\[)(?!.*%%)\S/;
+const JOINABLE_TEXT_RE = new RegExp(
+  String.raw`^(?!${LIST_MARKER_SOURCE}(?:[ \t]|$)|#|\||\`{3}|~~~|\$\$|>|\[!|<|!\[)(?!.*%%)\S`,
+);
 
 const OBSIDIAN_QUOTE_RE = /^([ \t]*)>(?: (.*)|)$/;
 const CALLOUT_HEAD_RE = /^\s*\[![^\]]*\]/;
@@ -25,46 +28,56 @@ const CALLOUT_HEAD_RE = /^\s*\[![^\]]*\]/;
  * `>` 줄).
  */
 export function joinQuoteLines(content: string): string {
-  return mapOutsideCodeFences(content, (segment) => {
-    const out: string[] = [];
-    let calloutLead: string | null = null;
-    let plainLead: string | null = null;
-    for (const line of segment.split("\n")) {
-      const m = OBSIDIAN_QUOTE_RE.exec(line);
-      if (!m) {
-        calloutLead = null;
-        plainLead = null;
-        out.push(line);
-        continue;
-      }
-      const lead = m[1]!;
-      const text = m[2] ?? "";
-      if (CALLOUT_HEAD_RE.test(text)) {
-        calloutLead = lead;
-        plainLead = null;
-        out.push(line);
-        continue;
-      }
-      if (calloutLead !== null && lead === calloutLead) {
-        out.push(line);
-        continue;
-      }
-      calloutLead = null;
-      const prev = out[out.length - 1];
-      if (
-        plainLead === lead &&
-        prev !== undefined &&
-        JOINABLE_TEXT_RE.test(text) &&
-        JOINABLE_TEXT_RE.test(prev.slice(lead.length + 2))
-      ) {
-        out[out.length - 1] = `${prev}<br>${text}`;
-        continue;
-      }
-      plainLead = JOINABLE_TEXT_RE.test(text) ? lead : null;
+  const inCode = codeLineMask(content);
+  const out: string[] = [];
+  let calloutLead: string | null = null;
+  let plainLead: string | null = null;
+  for (const [i, line] of content.split("\n").entries()) {
+    const m = OBSIDIAN_QUOTE_RE.exec(line);
+    // 콜아웃 속 코드 — 그 뒤도 콜아웃 본문이다. 예전에는 코드에서 끊겨, 코드 뒤 본문 줄들이 한 문단으로 붙었다(P30).
+    if (inCode[i] && m && m[1] === calloutLead) {
       out.push(line);
+      continue;
     }
-    return out.join("\n");
-  });
+    if (inCode[i]) {
+      calloutLead = null;
+      plainLead = null;
+      out.push(line);
+      continue;
+    }
+    if (!m) {
+      calloutLead = null;
+      plainLead = null;
+      out.push(line);
+      continue;
+    }
+    const lead = m[1]!;
+    const text = m[2] ?? "";
+    if (CALLOUT_HEAD_RE.test(text)) {
+      calloutLead = lead;
+      plainLead = null;
+      out.push(line);
+      continue;
+    }
+    if (calloutLead !== null && lead === calloutLead) {
+      out.push(line);
+      continue;
+    }
+    calloutLead = null;
+    const prev = out[out.length - 1];
+    if (
+      plainLead === lead &&
+      prev !== undefined &&
+      JOINABLE_TEXT_RE.test(text) &&
+      JOINABLE_TEXT_RE.test(prev.slice(lead.length + 2))
+    ) {
+      out[out.length - 1] = `${prev}<br>${text}`;
+      continue;
+    }
+    plainLead = JOINABLE_TEXT_RE.test(text) ? lead : null;
+    out.push(line);
+  }
+  return out.join("\n");
 }
 
 const NFM_QUOTE_RE = /^([\t ]*)> (?!\[!)(.*)$/;
@@ -80,36 +93,41 @@ const BR_RE = /<br\s*\/?>/g;
  *   빈 줄로 바꾼다(`enhanced-md-converter` 의 `QUOTE_AFTER_CONTAINER`).
  */
 export function splitQuoteBlocks(nfm: string, separator = ""): string {
-  return mapOutsideCodeFences(nfm, (segment) => {
-    const out: string[] = [];
-    let depth = 0;
-    let prevLead: string | null = null;
-    // 인용 뒤의 빈 줄 — 다음 줄이 같은 깊이의 인용이면 가르는 줄 하나가 되고, 아니면 그대로 돌려놓는다.
-    let blanks = 0;
-    for (const line of segment.split("\n")) {
-      if (line.trim() === "" && prevLead !== null) {
-        blanks++;
-        continue;
-      }
-      if (CONTAINER_OPEN_RE.test(line)) depth++;
-      else if (CONTAINER_CLOSE_RE.test(line)) depth = Math.max(0, depth - 1);
-      const m: RegExpExecArray | null = depth === 0 ? NFM_QUOTE_RE.exec(line) : null;
-      if (m && prevLead === m[1]!) {
-        out.push(`${m[1]!}${separator}`);
-      } else {
-        for (; blanks > 0; blanks--) out.push("");
-      }
-      blanks = 0;
-      if (!m) {
-        prevLead = null;
-        out.push(line);
-        continue;
-      }
-      const lead: string = m[1]!;
-      prevLead = lead;
-      out.push(`${lead}> ${m[2]!.replace(BR_RE, `\n${lead}> `)}`);
+  const inCode = codeLineMask(nfm);
+  const out: string[] = [];
+  let depth = 0;
+  let prevLead: string | null = null;
+  // 인용 뒤의 빈 줄 — 다음 줄이 같은 깊이의 인용이면 가르는 줄 하나가 되고, 아니면 그대로 돌려놓는다.
+  let blanks = 0;
+  for (const [i, line] of nfm.split("\n").entries()) {
+    if (inCode[i]) {
+      for (; blanks > 0; blanks--) out.push("");
+      prevLead = null;
+      out.push(line);
+      continue;
     }
-    for (; blanks > 0; blanks--) out.push("");
-    return out.join("\n");
-  });
+    if (line.trim() === "" && prevLead !== null) {
+      blanks++;
+      continue;
+    }
+    if (CONTAINER_OPEN_RE.test(line)) depth++;
+    else if (CONTAINER_CLOSE_RE.test(line)) depth = Math.max(0, depth - 1);
+    const m: RegExpExecArray | null = depth === 0 ? NFM_QUOTE_RE.exec(line) : null;
+    if (m && prevLead === m[1]!) {
+      out.push(`${m[1]!}${separator}`);
+    } else {
+      for (; blanks > 0; blanks--) out.push("");
+    }
+    blanks = 0;
+    if (!m) {
+      prevLead = null;
+      out.push(line);
+      continue;
+    }
+    const lead: string = m[1]!;
+    prevLead = lead;
+    out.push(`${lead}> ${m[2]!.replace(BR_RE, `\n${lead}> `)}`);
+  }
+  for (; blanks > 0; blanks--) out.push("");
+  return out.join("\n");
 }
